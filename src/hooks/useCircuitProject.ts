@@ -121,7 +121,7 @@ export function useCircuitProject(initialTitle: string) {
       const imported = netlistToSchematic(value)
       if (imported) {
         const { title, description } = schematicRef.current
-        const doc = { ...imported, title, description }
+        const doc = { ...imported, title, description: imported.description ?? description }
         setSchematic(doc)
         resetHistory()
         setImportRevision((r) => r + 1)

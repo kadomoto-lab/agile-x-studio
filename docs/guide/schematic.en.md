@@ -65,7 +65,7 @@ With nothing selected, the panel shows the circuit's settings:
 | Field | Meaning |
 |---|---|
 | File name | The name without the extension appears in the header and becomes the netlist title |
-| Description | Multiline notes saved with the schematic |
+| Description | Multiline notes saved with the schematic and written as comments below the netlist title |
 | Analysis | Transient (`.tran`), AC (`.ac`) or Operating point (`.op`), and its parameters (e.g. `10p 50n`, `dec 10 1 1meg`) |
 
 ## Select, delete, undo

@@ -11,6 +11,7 @@ import {
   type SupplyInfo,
 } from './autoLayout'
 import { nextManualNetName } from './netNames'
+import { DESCRIPTION_COMMENT } from './netlist'
 import { fixedBulkPins, isParallelCount, supportsParallel } from './parallel'
 
 /** トップレベル行から回路タイトルを抽出（.SUBCKT 内の X_BC 等を除外）。 */
@@ -41,9 +42,21 @@ function extractNetlistTitle(rawLines: string[]): string {
   return 'Imported Circuit'
 }
 
+function extractNetlistDescription(lines: string[]): string | undefined {
+  const description: string[] = []
+  for (const line of lines.slice(1)) {
+    const comment = line.trimStart()
+    if (comment === DESCRIPTION_COMMENT) description.push('')
+    else if (comment.startsWith(DESCRIPTION_COMMENT + ' ')) description.push(comment.slice(DESCRIPTION_COMMENT.length + 1))
+    else break
+  }
+  return description.length ? description.join('\n') : undefined
+}
+
 /** 簡易ネットリスト → ブロック図（サンプル読込用）。配置は autoLayout.ts。 */
 export function netlistToSchematic(netlist: string): SchematicDocument | null {
-  const rawLines = netlist.split('\n').map((l) => l.trim())
+  const sourceLines = netlist.split(/\r\n|[\r\n]/)
+  const rawLines = sourceLines.map((l) => l.trim())
   const lines = rawLines.filter(
     (l) =>
       l &&
@@ -153,7 +166,8 @@ export function netlistToSchematic(netlist: string): SchematicDocument | null {
   if (parts.length === 0 && !supply) return null
 
   const { nodes, edges } = layoutSchematic(foldParallelParts(rawLines, parts, bySpiceName), supply)
-  return { title, nodes, edges, analysis }
+  const description = extractNetlistDescription(sourceLines)
+  return { title, ...(description !== undefined ? { description } : {}), nodes, edges, analysis }
 }
 
 function foldParallelParts(

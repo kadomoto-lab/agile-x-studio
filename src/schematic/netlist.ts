@@ -16,6 +16,10 @@ import {
 
 type PinRef = string
 
+export const DESCRIPTION_COMMENT = '* Description:'
+// eslint-disable-next-line no-control-regex -- Python の splitlines が行境界とみなす制御文字も分割する。
+const LINE_BREAK = /\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/
+
 class UnionFind {
   private parent = new Map<PinRef, PinRef>()
 
@@ -229,7 +233,7 @@ function gaIoPadLines(
 }
 
 function sanitizeSchematicTitle(title: string): string {
-  const t = title.trim().replace(/^\*+\s*/, '')
+  const t = title.split(LINE_BREAK).join(' ').trim().replace(/^\*+\s*/, '')
   if (!t || /^X[A-Za-z0-9_-]*\s/i.test(t) || t.startsWith('.')) {
     return '* Schematic Circuit'
   }
@@ -244,7 +248,13 @@ export function schematicToNetlist(doc: SchematicDocument): string {
   }
 
   const pinToNet = resolveNetNames(doc.nodes, doc.edges)
-  const lines: string[] = [sanitizeSchematicTitle(schematicTitle(doc.title.trim())), '']
+  const lines: string[] = [sanitizeSchematicTitle(schematicTitle(doc.title.trim()))]
+  if (doc.description?.trim()) {
+    for (const line of doc.description.split(LINE_BREAK)) {
+      lines.push(line ? DESCRIPTION_COMMENT + ' ' + line : DESCRIPTION_COMMENT)
+    }
+  }
+  lines.push('')
 
   if (usesGabasecellLibrary(doc.nodes)) {
     lines.push(SPICE_PREAMBLE.trim(), '', '* --- schematic instances ---', '')

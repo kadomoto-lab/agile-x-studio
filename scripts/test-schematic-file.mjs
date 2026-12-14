@@ -68,6 +68,19 @@ test('all samples preserve their generated netlists after saving and restoring',
   }
 })
 
+test('schematic descriptions round-trip as comments before the netlist body', () => {
+  const doc = { ...converter.netlistToSchematic(samples.buildSampleNetlist('inv2Pulse')), title: '説明付き回路' }
+  const notes = ['動作確認用', '', '  入力は矩形波  ', 'GA_IO OUT 0 scratch', '.end', 'GA_WIRED_BULK U1']
+  const description = '動作確認用\r\n\r\n  入力は矩形波  \rGA_IO OUT 0 scratch\u2028.end\u001cGA_WIRED_BULK U1'
+  const generated = netlist.schematicToNetlist({ ...doc, description })
+  const [title, ...body] = netlist.schematicToNetlist(doc).split('\n')
+  assert.deepEqual(generated.split('\n'), [
+    title, ...notes.map((note) => note ? '* Description: ' + note : '* Description:'), ...body,
+  ])
+  assert.equal(converter.netlistToSchematic(generated.replaceAll('\n', '\r\n')).description, notes.join('\n'))
+  assert.equal(converter.netlistToSchematic([title, ...body].join('\n')).description, undefined)
+})
+
 test('parallel blocks expand to unique instances and stay grouped after saving or editing the netlist', () => {
   const makeNode = (kind, ref, parallelCount) => ({
     id: ref, type: kind, position: { x: 0, y: 0 }, data: { kind, ref, value: '1p', parallelCount },
