@@ -97,12 +97,11 @@ export default function App() {
     simLockRef.current = true
     const startedAt = performance.now()
 
-    flushSync(() => setIsSimulating(true))
-    appendLog(messages.app.logSimStart)
-
-    await waitForUiPaint()
-
     try {
+      flushSync(() => setIsSimulating(true))
+      appendLog(messages.app.logSimStart)
+      await waitForUiPaint()
+
       const { data, info, errors } = await runNetlist(project.backendNetlist)
 
       if (info.trim()) {
@@ -139,16 +138,15 @@ export default function App() {
         await sleep(remaining)
       }
 
-      flushSync(() => setIsSimulating(false))
       setSimResult(data)
       setStatus('ready')
     } catch (err) {
-      flushSync(() => setIsSimulating(false))
       const message = err instanceof Error ? err.message : String(err)
       appendLog(`ERROR: ${message}`)
       setStatus('error')
     } finally {
       simLockRef.current = false
+      setIsSimulating(false)
     }
   }, [project.backendNetlist, appendLog])
 
