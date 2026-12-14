@@ -11,6 +11,7 @@ import {
   type SupplyInfo,
 } from './autoLayout'
 import { nextManualNetName } from './netNames'
+import { fixedBulkPins, isParallelCount, supportsParallel } from './parallel'
 
 /** トップレベル行から回路タイトルを抽出（.SUBCKT 内の X_BC 等を除外）。 */
 function extractNetlistTitle(rawLines: string[]): string {
@@ -34,7 +35,7 @@ function extractNetlistTitle(rawLines: string[]): string {
     }
     if (subcktDepth > 0) continue
     if (line.startsWith('*') || line.startsWith('.')) continue
-    if (/^X[A-Za-z0-9_]*\s/i.test(line)) continue
+    if (/^X[A-Za-z0-9_-]*\s/i.test(line)) continue
     return line
   }
   return 'Imported Circuit'
@@ -58,6 +59,7 @@ export function netlistToSchematic(netlist: string): SchematicDocument | null {
   }
 
   const parts: LayoutPart[] = []
+  const bySpiceName = new Map<string, { part: LayoutPart; terminals: string }>()
   let supply: SupplyInfo | null = null
   // X 付き部品は ref から X を外すので、XC1 と C1 などが同じ ID にならないようにする
   const usedIds = new Set<string>()
@@ -126,7 +128,7 @@ export function netlistToSchematic(netlist: string): SchematicDocument | null {
       parsed.pinHandles.length > 0
         ? parsed.pinHandles
         : ['a', 'b'].slice(0, parsed.nets.length)
-    parts.push({
+    const part: LayoutPart = {
       node: {
         id: uniqueId(`n_${parsed.ref}`),
         type: parsed.kind,
@@ -142,13 +144,59 @@ export function netlistToSchematic(netlist: string): SchematicDocument | null {
         const handle = handles[i] ?? 'a'
         return { handle, net, role: pinRole(parsed.kind, handle) }
       }),
-    })
+    }
+    parts.push(part)
+    const [name, ...terminals] = line.split(/\s+/)
+    bySpiceName.set(name.toUpperCase(), { part, terminals: terminals.join(' ') })
   }
 
   if (parts.length === 0 && !supply) return null
 
-  const { nodes, edges } = layoutSchematic(parts, supply)
+  const { nodes, edges } = layoutSchematic(foldParallelParts(rawLines, parts, bySpiceName), supply)
   return { title, nodes, edges, analysis }
+}
+
+function foldParallelParts(
+  lines: string[],
+  parts: LayoutPart[],
+  bySpiceName: Map<string, { part: LayoutPart; terminals: string }>,
+): LayoutPart[] {
+  const markers = lines.filter((line) => /^\*\s*GA_PARALLEL\s/i.test(line))
+  if (!markers.length) return parts
+
+  const netUses = new Map<string, number>()
+  for (const { pins } of parts) {
+    for (const { net } of pins) {
+      const key = net.toUpperCase()
+      netUses.set(key, (netUses.get(key) ?? 0) + 1)
+    }
+  }
+
+  const folded = new Set<LayoutPart>()
+  for (const line of markers) {
+    const [, open, ...names] = line.slice(1).trim().toUpperCase().split(/\s+/)
+    if (names.length < 2 || !isParallelCount(names.length) || new Set(names).size !== names.length) continue
+    const first = bySpiceName.get(names[0])
+    if (!first || !supportsParallel(first.part.node.data.kind)) continue
+    const copies = names.slice(1).flatMap((name) => {
+      const copy = bySpiceName.get(name)
+      return copy?.terminals === first.terminals ? [copy.part] : []
+    })
+    if (copies.length !== names.length - 1) continue
+    if ([first.part, ...copies].some((part) => folded.has(part) || part.node.data.parallelCount)) continue
+
+    first.part.node.data.parallelCount = names.length
+    copies.forEach((part) => folded.add(part))
+    const openPins = open.split(',')
+    const handles = fixedBulkPins(first.part.node.data.kind)
+      .filter(({ pin }) => openPins.includes(pin))
+      .map(({ handle }) => handle)
+    first.part.pins = first.part.pins.filter(({ handle, net }) => {
+      const key = net.toUpperCase()
+      return !handles.includes(handle) || ['0', 'VDD', 'VSS'].includes(key) || (netUses.get(key) ?? 0) > names.length
+    })
+  }
+  return parts.filter((part) => !folded.has(part))
 }
 
 function parseGaIoLine(line: string): {

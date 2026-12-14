@@ -32,8 +32,8 @@ VVDD VDD 0 dc 1.8
 .end
 ```
 
-As SPICE requires, **the first line is the title** and is not read as part of the circuit. The schematic's
-**Circuit title** is read from this line.
+As SPICE requires, **the first line is the title** and is not read as part of the circuit. When the schematic generates a
+netlist, the **file name** without its extension becomes this title.
 
 ## The preamble { #preamble }
 

@@ -40,8 +40,22 @@ function document() {
 }
 
 test('round-trip preserves every component kind, positions, connections and settings', () => {
+  const doc = { ...document(), description: '動作確認用\n電源は 1.8 V' }
+  const saved = serializeSchematic(doc)
+  assert.equal(JSON.parse(saved).version, 2)
+  assert.deepEqual(parseSchematicFile(saved), doc)
+})
+
+test('version 1 diagrams load as single instances and are saved as version 2', () => {
   const doc = document()
-  assert.deepEqual(parseSchematicFile(serializeSchematic(doc)), doc)
+  const savedV1 = { format: 'agile-x-studio-schematic', version: 1, schematic: doc }
+  const restored = parseSchematicFile(JSON.stringify(savedV1))
+  assert.deepEqual(restored, doc)
+  assert.doesNotMatch(netlist.schematicToNetlist(restored), /GA_PARALLEL/)
+  assert.equal(JSON.parse(serializeSchematic(restored)).version, 2)
+
+  savedV1.schematic.nodes[0].data.parallelCount = 2
+  assert.throws(() => parseSchematicFile(JSON.stringify(savedV1)), SchematicFileError)
 })
 
 test('all samples preserve their generated netlists after saving and restoring', () => {
@@ -52,6 +66,34 @@ test('all samples preserve their generated netlists after saving and restoring',
     assert.equal(netlist.schematicToNetlist(restored), netlist.schematicToNetlist(doc), id)
     assert.deepEqual(restored.nodes.map((n) => n.position), doc.nodes.map((n) => n.position))
   }
+})
+
+test('parallel blocks expand to unique instances and stay grouped after saving or editing the netlist', () => {
+  const makeNode = (kind, ref, parallelCount) => ({
+    id: ref, type: kind, position: { x: 0, y: 0 }, data: { kind, ref, value: '1p', parallelCount },
+  })
+  const doc = {
+    title: 'Parallel devices',
+    analysis: { type: 'op', params: '' },
+    nodes: [makeNode('moscap', 'U1', 3), makeNode('nmos', 'u1-2'), makeNode('capacitor', 'C1', 2)],
+    edges: [],
+  }
+  const restored = parseSchematicFile(serializeSchematic(doc))
+  const generated = netlist.schematicToNetlist(restored)
+  assert.match(generated, /^\* GA_PARALLEL VSS XU1 XU1-3 XU1-4$/m)
+  const [moscap, second, third] = generated.match(/^XU1(?:-3|-4)? .* MOSCAP$/gm)
+  assert.equal(second, moscap.replace('XU1 ', 'XU1-3 '))
+  assert.equal(third, moscap.replace('XU1 ', 'XU1-4 '))
+  assert.match(generated, /^C1 (\S+ \S+ 1p)\nC1-2 \1$/m)
+
+  const imported = converter.netlistToSchematic(generated)
+  const importedMoscap = imported.nodes.find(({ data }) => data.kind === 'moscap')
+  assert.equal(importedMoscap.data.parallelCount, 3)
+  assert.equal(imported.nodes.find(({ data }) => data.kind === 'capacitor').data.parallelCount, 2)
+  assert.ok(!imported.edges.some((edge) => edge.target === importedMoscap.id && edge.targetHandle === 'vss' ||
+    edge.source === importedMoscap.id && edge.sourceHandle === 'vss'))
+  const manuallyChanged = generated.replace(third, third.replace(/^(\S+ )\S+/, '$1different'))
+  assert.equal(converter.netlistToSchematic(manuallyChanged).nodes.filter(({ data }) => data.kind === 'moscap').length, 3)
 })
 
 test('empty and unfinished schematics can be saved without generating a netlist', () => {
@@ -74,7 +116,7 @@ test('rejects broken, unrelated and unsupported files', () => {
     assert.throws(() => parseSchematicFile(text), SchematicFileError)
   }
   const saved = JSON.parse(serializeSchematic(document()))
-  saved.version = 2
+  saved.version = 3
   assert.throws(() => parseSchematicFile(JSON.stringify(saved)), SchematicFileError)
 })
 
@@ -82,6 +124,7 @@ test('rejects invalid nodes, analysis, references and pin handles without mutati
   const mutations = [
     (d) => { d.analysis.type = 'invalid' },
     (d) => { d.analysis.params = null },
+    (d) => { d.description = {} },
     (d) => { d.nodes[0].data.kind = 'unknown' },
     (d) => { d.nodes[0].type = 'inv' },
     (d) => { d.nodes[0].position.x = null },
@@ -90,6 +133,10 @@ test('rejects invalid nodes, analysis, references and pin handles without mutati
     (d) => { d.nodes[0].data.netName = [] },
     (d) => { d.nodes[0].data.padIndex = 13 },
     (d) => { d.nodes[0].data.padIndex = 1.5 },
+    (d) => { d.nodes[0].data.parallelCount = 0 },
+    (d) => { d.nodes[0].data.parallelCount = 1.5 },
+    (d) => { d.nodes[0].data.parallelCount = 316 },
+    (d) => { d.nodes.find((node) => node.data.kind === 'vdd').data.parallelCount = 2 },
     (d) => { d.nodes[1].id = d.nodes[0].id },
     (d) => { d.edges[0].source = 'missing' },
     (d) => { d.edges[0].targetHandle = 'missing' },
@@ -132,7 +179,7 @@ test('downloads the complete schematic using the filename as its title without f
     setTimeout: (callback) => { release = callback },
   } })
   try {
-    const doc = document()
+    const doc = { ...document(), description: '回路の説明\n2行目' }
     const before = structuredClone(doc)
     saveFile.downloadSchematic(doc, '自分の回路.json')
     assert.equal(link.download, '自分の回路.json')

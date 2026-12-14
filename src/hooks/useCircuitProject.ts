@@ -1,14 +1,10 @@
 import { useCallback, useRef, useState } from 'react'
 import type { SchematicDocument } from '../schematic/types'
-import { DEFAULT_SCHEMATIC } from '../schematic/defaultSchematic'
-import {
-  buildSampleNetlist,
-  DEFAULT_NETLIST,
-  DEFAULT_SAMPLE_ID,
-  type SampleId,
-} from '../samples/circuits'
+import { DEFAULT_SCHEMATIC, EMPTY_SCHEMATIC } from '../schematic/defaultSchematic'
+import { buildSampleNetlist, DEFAULT_NETLIST, type SampleId } from '../samples/circuits'
 import { netlistToSchematic } from '../schematic/netlistToSchematic'
 import { netlistWithBulkWiring, schematicToNetlist } from '../schematic/netlist'
+import { schematicTitle, serializeSchematic } from '../schematic/file'
 import type { DesignTab } from '../components/DesignPane'
 
 /** 回路図の編集を取り消し履歴に積むときの情報 */
@@ -31,27 +27,29 @@ function netlistOf(doc: SchematicDocument): string | null {
   }
 }
 
-export function useCircuitProject() {
-  const [sampleId, setSampleId] = useState<SampleId | null>(DEFAULT_SAMPLE_ID)
-  const [schematicFileName, setSchematicFileName] = useState<string | null>(null)
-  const [schematic, setSchematicState] = useState<SchematicDocument>(DEFAULT_SCHEMATIC)
+export function useCircuitProject(initialTitle: string) {
+  const [schematic, setSchematicState] = useState<SchematicDocument>(() => ({ ...DEFAULT_SCHEMATIC, title: initialTitle }))
+  const [initialSnapshot] = useState(() => ({
+    file: serializeSchematic(schematic),
+    netlist: netlistOf(schematic),
+  }))
   const [netlist, setNetlist] = useState(DEFAULT_NETLIST)
   const [backendNetlist, setBackendNetlist] = useState(DEFAULT_NETLIST)
   const [designTab, setDesignTab] = useState<DesignTab>('schematic')
   const [schematicDirty, setSchematicDirty] = useState(false)
-  const [netlistSource, setNetlistSource] = useState<'schematic' | 'manual'>(
-    'schematic',
-  )
   // ネットリストから回路図を作り直した回数（ブロック図の表示範囲を合わせ直す合図）
   const [importRevision, setImportRevision] = useState(0)
+  const [projectRevision, setProjectRevision] = useState(0)
 
-  // 取り消し／やり直しは最新の回路図・ネットリストに対して行うので ref でも持つ
+  // 取り消し／やり直しとファイル保存は最新の回路図に対して行う。
   const schematicRef = useRef(schematic)
-  const netlistRef = useRef(netlist)
+  const savedSchematic = useRef(initialSnapshot.file)
+  const netlistBeforeEdits = useRef(DEFAULT_NETLIST)
+  const editedNetlist = useRef(false)
   // 最後にネットリストと揃えた時点の回路図が生成するネットリスト。
   // 未同期かどうかはネットリスト本文（サンプルはコメント付きの手書き書式）ではなく
   // これと比べる。React Flow が表示時に寸法を通知しても未同期にならない
-  const syncedSchematicNetlist = useRef<string | null>(netlistOf(schematic))
+  const syncedSchematicNetlist = useRef(initialSnapshot.netlist)
   const isDirty = useCallback(
     (doc: SchematicDocument) => netlistOf(doc) !== syncedSchematicNetlist.current,
     [],
@@ -117,17 +115,18 @@ export function useCircuitProject() {
 
   const onNetlistChange = useCallback(
     (value: string) => {
-      netlistRef.current = value
       setNetlist(value)
       setBackendNetlist(value)
-      setNetlistSource('manual')
+      editedNetlist.current = value !== netlistBeforeEdits.current
       const imported = netlistToSchematic(value)
       if (imported) {
-        setSchematic(imported)
+        const { title, description } = schematicRef.current
+        const doc = { ...imported, title, description }
+        setSchematic(doc)
         resetHistory()
         setImportRevision((r) => r + 1)
         // 取り込んだ回路図はこのネットリストと揃っている
-        markSynced(imported)
+        markSynced(doc)
       } else {
         setSchematicDirty(true)
       }
@@ -136,54 +135,65 @@ export function useCircuitProject() {
   )
 
   const saveFromSchematic = useCallback((generated: string, forBackend: string) => {
-    netlistRef.current = generated
     setNetlist(generated)
     setBackendNetlist(forBackend)
     syncedSchematicNetlist.current = forBackend
     setSchematicDirty(false)
-    setNetlistSource('schematic')
+    netlistBeforeEdits.current = generated
+    editedNetlist.current = false
   }, [])
 
   const importSchematic = useCallback((doc: SchematicDocument, fileName: string) => {
-    onSchematicChange(doc, { before: schematicRef.current })
-    setSampleId(null)
-    setSchematicFileName(fileName)
+    const imported = { ...doc, title: schematicTitle(fileName) }
+    onSchematicChange(imported, { before: schematicRef.current })
+    savedSchematic.current = serializeSchematic(imported)
     setImportRevision((r) => r + 1)
   }, [onSchematicChange])
 
+  const noteSchematicSaved = useCallback((fileName: string) => {
+    const doc = { ...schematicRef.current, title: schematicTitle(fileName) }
+    savedSchematic.current = serializeSchematic(doc)
+    setSchematic(doc)
+    setSchematicDirty(isDirty(doc))
+  }, [isDirty, setSchematic])
+
+  const getUnsavedChanges = useCallback(() => ({
+    schematic: serializeSchematic(schematicRef.current) !== savedSchematic.current,
+    netlist: editedNetlist.current,
+  }), [])
+
+  const openCircuit = useCallback((doc: SchematicDocument, source: string) => {
+    setSchematic(doc)
+    setNetlist(source)
+    setBackendNetlist(source)
+    setDesignTab('schematic')
+    resetHistory()
+    setProjectRevision((r) => r + 1)
+    markSynced(doc)
+    savedSchematic.current = serializeSchematic(doc)
+    netlistBeforeEdits.current = source
+    editedNetlist.current = false
+  }, [setSchematic, resetHistory, markSynced])
+
+  const newCircuit = useCallback(() => openCircuit(EMPTY_SCHEMATIC, ''), [openCircuit])
+
   const loadSample = useCallback(
-    (id: SampleId) => {
+    (id: SampleId, title: string) => {
       const generated = buildSampleNetlist(id)
       const imported = netlistToSchematic(generated)
-      setSampleId(id)
-      setSchematicFileName(null)
-      netlistRef.current = generated
-      setNetlist(generated)
-      setBackendNetlist(generated)
-      setNetlistSource('schematic')
-      if (imported) {
-        setSchematic(imported)
-        resetHistory()
-        setImportRevision((r) => r + 1)
-        markSynced(imported)
-      } else {
-        setSchematicDirty(true)
-      }
+      if (imported) openCircuit({ ...imported, title }, generated)
     },
-    [setSchematic, resetHistory, markSynced],
+    [openCircuit],
   )
 
   return {
-    sampleId,
-    schematicFileName,
-    setSchematicFileName,
     schematic,
     netlist,
     backendNetlist,
     designTab,
     schematicDirty,
-    netlistSource,
     importRevision,
+    projectRevision,
     setDesignTab,
     onSchematicChange,
     undoSchematic,
@@ -191,6 +201,9 @@ export function useCircuitProject() {
     onNetlistChange,
     saveFromSchematic,
     importSchematic,
+    noteSchematicSaved,
+    getUnsavedChanges,
+    newCircuit,
     loadSample,
   }
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { ChevronDown, Play, Loader2, Download } from 'lucide-react'
+import { Play, Loader2, Download, FolderOpen, Plus } from 'lucide-react'
 import { DesignPane } from './components/DesignPane'
 import { WaveformViewer } from './components/WaveformViewer'
 import { Console } from './components/Console'
@@ -11,9 +11,12 @@ import { resultToWaveform, waveformLabels } from './lib/waveform'
 import { downloadWaveformCsv } from './lib/waveformCsv'
 import { useCircuitProject } from './hooks/useCircuitProject'
 import { messages, useLocale } from './i18n'
-import { SAMPLE_IDS, type SampleId } from './samples/circuits'
+import { DEFAULT_SAMPLE_ID, SAMPLE_IDS, type SampleId } from './samples/circuits'
+import { schematicFilename, schematicTitle } from './schematic/file'
+import { downloadSchematic } from './schematic/saveFile'
 
 type AppStatus = 'idle' | 'loading' | 'ready' | 'error'
+type PendingCircuitSwitch = { apply: () => void; netlistEdited: boolean }
 
 const MIN_RUNNING_DISPLAY_MS = 400
 
@@ -32,6 +35,8 @@ function sleep(ms: number): Promise<void> {
 }
 
 const LOGO_URL = `${import.meta.env.BASE_URL}agilex-logo-header.svg`
+const FILE_ACTION_CLASS = 'flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-on-navy/20 px-2.5 text-xs font-medium text-on-navy transition-colors hover:bg-on-navy/10 disabled:opacity-45'
+const DIALOG_BUTTON_CLASS = 'rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-inset'
 
 function sampleLabel(id: SampleId): string {
   switch (id) {
@@ -45,7 +50,7 @@ function sampleLabel(id: SampleId): string {
 }
 
 export default function App() {
-  const project = useCircuitProject()
+  const project = useCircuitProject(sampleLabel(DEFAULT_SAMPLE_ID))
   const locale = useLocale()
   // 軸ラベルはロケール依存のため、生の結果を保持してラベルだけ切替時に付け直す
   // （traces の同一性を保ち、波形の表示/非表示選択をリセットしない）
@@ -66,6 +71,10 @@ export default function App() {
   // 起動直後はサーバ側シミュレータの確認中
   const [status, setStatus] = useState<AppStatus>('loading')
   const [isSimulating, setIsSimulating] = useState(false)
+  const [isDesignBusy, setIsDesignBusy] = useState(false)
+  const [pendingSwitch, setPendingSwitch] = useState<PendingCircuitSwitch | null>(null)
+  const [exportName, setExportName] = useState('')
+  const [exportError, setExportError] = useState(false)
   const [splitRatio, setSplitRatio] = useState(48)
   const [consoleHeight, setConsoleHeight] = useState(120)
   const [gdsRevision, setGdsRevision] = useState(0)
@@ -74,6 +83,8 @@ export default function App() {
   )
   const draggingSplit = useRef(false)
   const draggingConsole = useRef(false)
+  const sampleDialog = useRef<HTMLDialogElement>(null)
+  const saveDialog = useRef<HTMLDialogElement>(null)
 
   const simLockRef = useRef(false)
 
@@ -205,12 +216,79 @@ export default function App() {
   const isBusy = isSimulating || status === 'loading'
   // 直前の実行・初期化が失敗していても再実行できるようにする
   // （以前は status === 'error' で実行ボタンが恒久的に無効化されていた）
-  const canRun = !isBusy
+  const canRun = !isBusy && !isDesignBusy && Boolean(project.backendNetlist.trim())
+  const canSwitchCircuit = !isSimulating && !isDesignBusy
+  const fileName = schematicFilename(project.schematic.title.trim() || messages.app.untitledCircuit)
+  const title = schematicTitle(fileName)
 
   const layoutUnsynced =
-    project.schematicDirty ||
-    layoutSyncedNetlist === null ||
-    project.backendNetlist !== layoutSyncedNetlist
+    (project.schematicDirty || Boolean(project.backendNetlist.trim())) &&
+    (project.schematicDirty || project.backendNetlist !== layoutSyncedNetlist)
+
+  const openSaveDialog = (next: PendingCircuitSwitch | null = null) => {
+    setPendingSwitch(next)
+    setExportName(fileName)
+    setExportError(false)
+    saveDialog.current?.showModal()
+  }
+
+  const requestCircuitSwitch = (apply: () => void) => {
+    const changes = project.getUnsavedChanges()
+    if (changes.schematic || changes.netlist) {
+      openSaveDialog({ apply, netlistEdited: changes.netlist })
+    } else {
+      apply()
+    }
+  }
+
+  const closeSaveDialog = () => {
+    setPendingSwitch(null)
+    saveDialog.current?.close()
+  }
+
+  const completeSaveDialog = () => {
+    closeSaveDialog()
+    pendingSwitch?.apply()
+  }
+
+  const saveSchematic = () => {
+    try {
+      const name = schematicFilename(exportName)
+      downloadSchematic(project.schematic, name)
+      project.noteSchematicSaved(name)
+    } catch {
+      setExportError(true)
+      return
+    }
+    completeSaveDialog()
+  }
+
+  const clearCircuitOutput = () => {
+    setSimResult(null)
+    setGdsRevision(0)
+    setLayoutSyncedNetlist(null)
+  }
+
+  const startNewCircuit = () => {
+    if (!canSwitchCircuit) return
+    requestCircuitSwitch(() => {
+      project.newCircuit()
+      clearCircuitOutput()
+    })
+  }
+
+  const openSamplePicker = () => {
+    if (canSwitchCircuit) requestCircuitSwitch(() => sampleDialog.current?.showModal())
+  }
+
+  const openSample = (id: SampleId) => {
+    if (!canSwitchCircuit) return
+    const label = sampleLabel(id)
+    sampleDialog.current?.close()
+    project.loadSample(id, label)
+    clearCircuitOutput()
+    appendLog(messages.app.logSampleLoaded(label))
+  }
 
   const downloadWaveform = () => {
     if (!simResult || isSimulating) return
@@ -232,45 +310,32 @@ export default function App() {
             </h1>
           </div>
           <span aria-hidden className="h-6 w-px shrink-0 bg-on-navy/15" />
-          <label className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 text-xs text-on-navy/70">
-              {project.sampleId === null ? messages.app.circuit : messages.app.sampleCircuit}
-            </span>
-            <span className="relative min-w-0 max-w-[28rem]">
-              <select
-                value={project.sampleId ?? 'imported'}
-                disabled={isBusy}
-                onChange={(e) => {
-                  if (!SAMPLE_IDS.includes(e.target.value as SampleId)) return
-                  const id = e.target.value as SampleId
-                  if (id === project.sampleId) return
-                  project.loadSample(id)
-                  setLayoutSyncedNetlist(null)
-                  setSimResult(null)
-                  appendLog(messages.app.logSampleLoaded(sampleLabel(id)))
-                }}
-                className="h-8 max-w-full appearance-none truncate rounded-md border border-on-navy/15 bg-on-navy/5 pl-2.5 pr-8 text-[13px] text-on-navy outline-none transition-colors hover:bg-on-navy/10 focus-visible:border-ax-blue disabled:opacity-40 [&>option]:bg-surface [&>option]:text-foreground"
-              >
-                {project.sampleId === null && (
-                  <option value="imported" disabled>
-                    {project.schematicFileName?.replace(/\.json$/i, '') || project.schematicFileName}
-                  </option>
-                )}
-                {SAMPLE_IDS.map((id) => (
-                  <option key={id} value={id}>
-                    {sampleLabel(id)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                aria-hidden
-                className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-on-navy/60"
-              />
-            </span>
-          </label>
+          <span title={title} className="min-w-0 truncate text-[13px] text-on-navy">
+            {title}
+          </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
+          <div className="flex items-center gap-2 border-r border-on-navy/15 pr-3">
+            <button
+              type="button"
+              disabled={!canSwitchCircuit}
+              onClick={openSamplePicker}
+              className={FILE_ACTION_CLASS}
+            >
+              <FolderOpen aria-hidden className="h-3.5 w-3.5" />
+              {messages.app.openSampleCircuit}
+            </button>
+            <button
+              type="button"
+              disabled={!canSwitchCircuit}
+              onClick={startNewCircuit}
+              className={FILE_ACTION_CLASS}
+            >
+              <Plus aria-hidden className="h-3.5 w-3.5" />
+              {messages.app.newCircuit}
+            </button>
+          </div>
           <LanguageToggle />
           <button
             type="button"
@@ -290,6 +355,78 @@ export default function App() {
         </div>
       </header>
 
+      <dialog
+        ref={sampleDialog}
+        aria-label={messages.app.openSampleCircuit}
+        className="m-auto w-[min(440px,calc(100%-2rem))] rounded-lg border border-hairline bg-surface p-5 text-foreground shadow-xl backdrop:bg-black/40"
+      >
+        <h2 className="mb-4 text-sm font-semibold">{messages.app.openSampleCircuit}</h2>
+        <ul className="divide-y divide-hairline rounded-md border border-hairline">
+          {SAMPLE_IDS.map((id) => (
+            <li key={id}>
+              <button
+                type="button"
+                onClick={() => openSample(id)}
+                className="w-full px-3 py-2.5 text-left text-sm transition-colors hover:bg-surface-inset"
+              >
+                {sampleLabel(id)}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <form method="dialog" className="mt-4 flex justify-end">
+          <button className="rounded-md border border-hairline px-3 py-1.5 text-xs text-muted">
+            {messages.design.cancel}
+          </button>
+        </form>
+      </dialog>
+
+      <dialog
+        ref={saveDialog}
+        aria-label={pendingSwitch ? messages.design.unsavedCircuit : messages.design.saveSchematic}
+        onCancel={() => setPendingSwitch(null)}
+        className="m-auto w-[min(440px,calc(100%-2rem))] rounded-lg border border-hairline bg-surface p-5 text-foreground shadow-xl backdrop:bg-black/40"
+      >
+        {pendingSwitch && (
+          <h2 className="mb-4 text-sm font-semibold">{messages.design.unsavedCircuit}</h2>
+        )}
+        <form onSubmit={(event) => { event.preventDefault(); saveSchematic() }}>
+          <label className="block text-xs">
+            {messages.design.fileName}
+            <input
+              autoFocus
+              required
+              value={exportName}
+              onChange={(event) => setExportName(event.target.value)}
+              className="mt-1.5 h-9 w-full rounded-md border border-hairline bg-surface px-2.5 text-sm outline-none focus:border-accent"
+            />
+          </label>
+          {pendingSwitch?.netlistEdited && (
+            <p className="mt-3 text-xs leading-relaxed text-muted">{messages.design.netlistExcludedFromSave}</p>
+          )}
+          {exportError && (
+            <p role="alert" className="mt-3 text-xs text-danger">{messages.design.schematicExportFailed}</p>
+          )}
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <button type="button" className={DIALOG_BUTTON_CLASS} onClick={closeSaveDialog}>
+              {messages.design.cancel}
+            </button>
+            {pendingSwitch && (
+              <button type="button" className={DIALOG_BUTTON_CLASS} onClick={completeSaveDialog}>
+                {messages.design.discardChanges}
+              </button>
+            )}
+            <button
+              type="submit"
+              className="rounded-md bg-ax-blue px-3 py-1.5 text-xs font-semibold text-on-navy transition-colors hover:bg-ax-blue-light disabled:opacity-45"
+              disabled={!exportName.trim()}
+            >
+              {messages.design.confirmSave}
+            </button>
+          </div>
+        </form>
+      </dialog>
+
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
           <section
@@ -297,14 +434,15 @@ export default function App() {
             style={{ width: `${splitRatio}%` }}
           >
             <DesignPane
+              key={project.projectRevision}
               activeTab={project.designTab}
               onTabChange={project.setDesignTab}
               schematic={project.schematic}
               schematicRevision={project.importRevision}
               onSchematicChange={project.onSchematicChange}
+              onSchematicOpen={requestCircuitSwitch}
               onSchematicImport={project.importSchematic}
-              schematicFileName={project.schematicFileName}
-              onSchematicFileSaved={project.setSchematicFileName}
+              onSchematicSave={() => openSaveDialog()}
               onSchematicUndo={project.undoSchematic}
               onSchematicRedo={project.redoSchematic}
               netlist={project.netlist}
@@ -312,6 +450,7 @@ export default function App() {
               onNetlistChange={project.onNetlistChange}
               schematicDirty={project.schematicDirty}
               layoutUnsynced={layoutUnsynced}
+              layoutAvailable={layoutSyncedNetlist !== null}
               gdsRevision={gdsRevision}
               onLayoutSynced={(revision, syncedNetlist, fromSchematic) => {
                 setGdsRevision(revision)
@@ -319,6 +458,7 @@ export default function App() {
                 if (fromSchematic) appendLog(messages.app.logSchematicSynced)
               }}
               onLayoutSyncFailed={(message) => appendLog(`ERROR: ${message}`)}
+              onPendingChange={setIsDesignBusy}
               onSaveFromSchematic={project.saveFromSchematic}
               readOnly={isBusy}
             />

@@ -18,8 +18,9 @@ export type Messages = {
     logEngineReady: (version: string) => string
     logEngineInitFailed: (detail: string) => string
     logSchematicSynced: string
-    sampleCircuit: string
-    circuit: string
+    openSampleCircuit: string
+    newCircuit: string
+    untitledCircuit: string
     sampleRing31: string
     sampleInv2Pulse: string
     sampleAdder4: string
@@ -35,10 +36,14 @@ export type Messages = {
     modified: string
     syncToNetlistAndLayout: string
     syncLayout: string
+    layoutEmpty: string
     saveSchematic: string
     fileName: string
     cancel: string
     confirmSave: string
+    unsavedCircuit: string
+    discardChanges: string
+    netlistExcludedFromSave: string
     importSchematic: string
     importSchematicHint: string
     schematicFileInvalid: string
@@ -58,7 +63,7 @@ export type Messages = {
 
   properties: {
     title: string
-    circuitTitle: string
+    circuitDescription: string
     analysis: string
     analysisTran: string
     analysisAc: string
@@ -66,6 +71,7 @@ export type Messages = {
     selectBlock: string
     fieldRef: string
     fieldValue: string
+    fieldParallelCount: string
     fieldVoltage: string
     fieldSubckt: string
     fieldSpice: string

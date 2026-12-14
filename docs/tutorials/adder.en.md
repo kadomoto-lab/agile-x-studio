@@ -15,7 +15,7 @@ This tutorial uses the 4-bit adder sample (36 NAND2 gates) to check that:
 
 ## 1. Open the sample
 
-In **Sample circuit**, choose **4-bit adder (36× NAND2, 2 rows)**.
+Click **Open sample circuit** and choose **4-bit adder (36× NAND2, 2 rows)**.
 
 ![Schematic of the 4-bit adder](../images/en/schematic-adder.png)
 

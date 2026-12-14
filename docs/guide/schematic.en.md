@@ -64,7 +64,8 @@ With nothing selected, the panel shows the circuit's settings:
 
 | Field | Meaning |
 |---|---|
-| Circuit title | Becomes the first line (the title line) of the netlist |
+| File name | The name without the extension appears in the header and becomes the netlist title |
+| Description | Multiline notes saved with the schematic |
 | Analysis | Transient (`.tran`), AC (`.ac`) or Operating point (`.op`), and its parameters (e.g. `10p 50n`, `dec 10 1 1meg`) |
 
 ## Select, delete, undo
@@ -81,11 +82,11 @@ Consecutive edits of the same kind (such as typing in a property, one character 
 
 ## Save locally and import
 
-In the Schematic tab, click **Save locally**, enter a file name and click **Save** to download a `.json` file. The file includes component types, positions, properties, wire connections, the circuit title and analysis settings. You can save unfinished diagrams before syncing. The location follows your browser’s download settings. To choose a folder, enable the browser option to ask where to save downloads.
+In the Schematic tab, click **Save locally**, enter a file name and click **Save** to download a `.json` file. The file includes component types, positions, properties, wire connections, the circuit description and analysis settings. You can save unfinished diagrams before syncing. The location follows your browser’s download settings. To choose a folder, enable the browser option to ask where to save downloads.
 
 Click **Load file** and select a saved file to replace the current schematic and fit it in view. Undo (Ctrl+Z / ⌘Z) restores the previous diagram. Unsupported or damaged files display an error and leave the current diagram unchanged.
 
-The circuit title in the saved JSON is the file name without `.json`.
+If the circuit has unsaved changes, **Load file** and **Open sample circuit** show the save prompt before the picker opens. **New circuit** shows the same **Save**, **Continue without saving**, and **Cancel** options.
 
 After importing, click **Sync to Netlist & Layout** to update the netlist and layout. Saved schematic files do not include handwritten netlists, simulation results or generated GDS files.
 
@@ -98,7 +99,8 @@ You can edit either the schematic or the netlist.
 | edit the schematic | **modified** appears above the canvas and **unsynced** on the Netlist tab |
 | press **Sync to Netlist & Layout** | the netlist is rebuilt from the schematic, then the layout is synced |
 | edit in the Netlist tab | the schematic is rebuilt from as much of the netlist as it can read |
-| choose a sample circuit | both the schematic and the netlist are replaced |
+| click **Open sample circuit** | the selected sample’s schematic and netlist open |
+| click **New circuit** | a blank schematic opens |
 
 !!! warning "Syncing rewrites the netlist"
     **Sync to Netlist & Layout** replaces the current netlist with one generated from the schematic. Comments you wrote

@@ -18,7 +18,7 @@ Finish [Install](install.md), start `npm run dev` and open <http://localhost:517
 
 ## 1. Open the sample
 
-In **Sample circuit** at the top, choose **2× INV + pulse input**.
+Click **Open sample circuit** in the top-right corner and choose **2× INV + pulse input**.
 
 The schematic shows a pulse source `V1`, inverters `XU1` and `XU2`, and net labels `n1`, `n2` and `n3`. The
 **Netlist** tab shows the same circuit as a SPICE netlist:

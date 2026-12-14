@@ -97,7 +97,9 @@ function shorten(text: string, max: number): string {
 }
 
 function displayRef(data: CircuitNodeData): string {
-  return isDigitalKind(data.kind) ? `X${data.ref}` : data.ref
+  const ref = isDigitalKind(data.kind) ? `X${data.ref}` : data.ref
+  const count = data.parallelCount ?? 1
+  return count > 1 ? `${ref} ×${count}` : ref
 }
 
 /** 本体・ピン引き出し線。showText=false でライブラリ用アイコンになる。 */

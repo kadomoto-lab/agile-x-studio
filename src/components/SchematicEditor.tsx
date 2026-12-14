@@ -435,8 +435,10 @@ function SchematicCanvas({
       <PropertyPanel
         selectedNode={selectedNode}
         title={document.title}
+        description={document.description ?? ''}
         analysis={document.analysis}
         onTitleChange={(title) => patch({ title }, { mergeKey: 'title' })}
+        onDescriptionChange={(description) => patch({ description: description || undefined }, { mergeKey: 'description' })}
         onAnalysisChange={(analysis) => patch({ analysis }, { mergeKey: 'analysis' })}
         onNodeUpdate={updateNode}
         onDeleteNode={deleteNode}

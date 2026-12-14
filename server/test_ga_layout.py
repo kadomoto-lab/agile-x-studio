@@ -294,6 +294,35 @@ XU1 n10 n11 n12 n13 INV
     )
 
 
+def test_parallel_devices_preserve_open_bulk_and_place_each_cell() -> None:
+    from tempfile import TemporaryDirectory
+
+    from server.spice import prepare_netlist
+
+    circuit = """* Parallel NMOS
+* GA_PARALLEL VSS XU1 XU1-2
+XU1 out in 0 body NMOS
+XU1-2 out in 0 body NMOS
+"""
+    prepared, _ = prepare_netlist(circuit + ".end\n")
+    assert prepared.count("out in 0 0 NMOS") == 2
+    with TemporaryDirectory() as temp:
+        out = Path(temp) / "parallel.gds"
+        gf.clear_cache()
+        result = sync_ga_layout(circuit + ".end\n", out)
+        assert result["verified"] and result["gates_placed"] == 2
+        assert result["placement_rows"] == {"0": [0, 1]}
+
+        biased = circuit + "Vbias BODY 0 0.5\n.end\n"
+        assert prepare_netlist(biased)[0] == biased
+        try:
+            sync_ga_layout(biased, out)
+        except RuntimeError as exc:
+            assert "bulk pin VSS is connected to 'body'" in str(exc)
+        else:
+            raise AssertionError("accepted a parallel bulk wired to an incorrect rail")
+
+
 def test_spice_preamble_matches_primitives() -> None:
     """テスト用 SPICE プリアンブルの X_BC 行が primitives.json と一致すること。"""
     import re
@@ -911,6 +940,7 @@ def main() -> None:
     test_internal_x_bc_not_top_level_instance()
     test_layout_validates_wired_bulk_connections()
     test_simulation_connects_only_open_bulk_pins()
+    test_parallel_devices_preserve_open_bulk_and_place_each_cell()
     test_spice_preamble_matches_primitives()
     test_gabasecell_ts_matches_primitives()
     test_ga_capacitance_in_both_spice_libraries()

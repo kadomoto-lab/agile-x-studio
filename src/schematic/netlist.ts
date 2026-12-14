@@ -5,6 +5,8 @@ import type {
   SchematicDocument,
 } from './types'
 import { getLibraryItem, getPinIds } from './library'
+import { schematicTitle } from './file'
+import { fixedBulkPins } from './parallel'
 import { SPICE_PREAMBLE, spiceInstance } from './spice/gabasecell'
 import {
   AUTO_NET_START,
@@ -185,6 +187,16 @@ function spiceLineForNode(
   }
 }
 
+function wiredSchematicPins(edges: CircuitEdge[]): Set<PinRef> {
+  const pins = new Set<PinRef>()
+  for (const edge of edges) {
+    if (!edge.sourceHandle || !edge.targetHandle) continue
+    pins.add(pinKey(edge.source, edge.sourceHandle))
+    pins.add(pinKey(edge.target, edge.targetHandle))
+  }
+  return pins
+}
+
 function usesGabasecellLibrary(nodes: CircuitNode[]): boolean {
   return nodes.some((n) => getLibraryItem(n.data.kind).spiceSubckt != null)
 }
@@ -218,36 +230,54 @@ function gaIoPadLines(
 
 function sanitizeSchematicTitle(title: string): string {
   const t = title.trim().replace(/^\*+\s*/, '')
-  if (!t || /^X[A-Za-z0-9_]*\s/i.test(t) || t.startsWith('.')) {
+  if (!t || /^X[A-Za-z0-9_-]*\s/i.test(t) || t.startsWith('.')) {
     return '* Schematic Circuit'
   }
   return `* ${t}`
 }
 
 export function schematicToNetlist(doc: SchematicDocument): string {
-  const components = doc.nodes.filter(
-    (n) =>
-      n.data.kind !== 'ground' &&
-      n.data.kind !== 'vdd' &&
-      n.data.kind !== 'net_label' &&
-      n.data.kind !== 'ga_io_in' &&
-      n.data.kind !== 'ga_io_out',
-  )
+  const components = doc.nodes.filter(isSchematicComponent)
 
   if (components.length === 0) {
     throw new Error('No components in schematic')
   }
 
   const pinToNet = resolveNetNames(doc.nodes, doc.edges)
-  const lines: string[] = [sanitizeSchematicTitle(doc.title), '']
+  const lines: string[] = [sanitizeSchematicTitle(schematicTitle(doc.title.trim())), '']
 
   if (usesGabasecellLibrary(doc.nodes)) {
     lines.push(SPICE_PREAMBLE.trim(), '', '* --- schematic instances ---', '')
   }
 
-  for (const node of doc.nodes) {
+  const parts = components.flatMap((node) => {
     const line = spiceLineForNode(node, pinToNet)
-    if (line) lines.push(line)
+    return line ? [{ node, line }] : []
+  })
+  const supplies = powerSupplyLines(doc.nodes, pinToNet)
+  const reserved = new Set([...parts.map(({ line }) => line), ...supplies]
+    .map((line) => line.split(/\s/, 1)[0].toUpperCase()))
+  const wired = wiredSchematicPins(doc.edges)
+  for (const { node, line } of parts) {
+    const count = node.data.parallelCount ?? 1
+    if (count === 1) {
+      lines.push(line)
+      continue
+    }
+    const baseName = line.split(/\s/, 1)[0]
+    const names = [baseName]
+    for (let suffix = 2; names.length < count; suffix++) {
+      const name = `${baseName}-${suffix}`
+      const key = name.toUpperCase()
+      if (reserved.has(key)) continue
+      reserved.add(key)
+      names.push(name)
+    }
+    const open = fixedBulkPins(node.data.kind)
+      .filter(({ handle }) => !wired.has(pinKey(node.id, handle)))
+      .map(({ pin }) => pin)
+    lines.push(`* GA_PARALLEL ${open.join(',') || '-'} ${names.join(' ')}`)
+    lines.push(...names.map((name) => name + line.slice(baseName.length)))
   }
 
   const ioPads = gaIoPadLines(doc.nodes, pinToNet)
@@ -255,7 +285,6 @@ export function schematicToNetlist(doc: SchematicDocument): string {
     lines.push('', '* --- chip I/O pads ---', ...ioPads)
   }
 
-  const supplies = powerSupplyLines(doc.nodes, pinToNet)
   if (supplies.length > 0) {
     lines.push('', '* power supplies', ...supplies)
   }
@@ -264,28 +293,26 @@ export function schematicToNetlist(doc: SchematicDocument): string {
   return lines.join('\n')
 }
 
+function isSchematicComponent({ data: { kind } }: CircuitNode): boolean {
+  return kind !== 'ground' && kind !== 'vdd' && kind !== 'net_label' &&
+    kind !== 'ga_io_in' && kind !== 'ga_io_out'
+}
+
+export function hasSchematicComponents(doc: SchematicDocument): boolean {
+  return doc.nodes.some(isSchematicComponent)
+}
+
 /** 回路図で実際に配線したバルク端子を、実行用のネットリストに記録する。 */
 export function netlistWithBulkWiring(netlist: string, doc: SchematicDocument): string {
-  const wiredPins = new Set<PinRef>()
-  for (const edge of doc.edges) {
-    if (!edge.sourceHandle || !edge.targetHandle) continue
-    wiredPins.add(pinKey(edge.source, edge.sourceHandle))
-    wiredPins.add(pinKey(edge.target, edge.targetHandle))
-  }
+  const wiredPins = wiredSchematicPins(doc.edges)
 
   const refs: string[] = []
   for (const node of doc.nodes) {
     const { kind, ref } = node.data
     if (!/^\S+$/.test(ref)) continue
-    if (kind === 'gabasecell') {
-      for (const handle of ['vdd', 'vss']) {
-        if (wiredPins.has(pinKey(node.id, handle))) refs.push(`${ref}:${handle.toUpperCase()}`)
-      }
-      continue
+    for (const { handle, pin } of fixedBulkPins(kind)) {
+      if (wiredPins.has(pinKey(node.id, handle))) refs.push(kind === 'gabasecell' ? `${ref}:${pin}` : ref)
     }
-    if (kind !== 'nmos' && kind !== 'pmos' && kind !== 'moscap') continue
-    const handle = kind === 'moscap' ? 'vss' : 'bulk'
-    if (wiredPins.has(pinKey(node.id, handle))) refs.push(ref)
   }
   return refs.length > 0 ? `${netlist}\n* GA_WIRED_BULK ${refs.join(' ')}\n` : netlist
 }

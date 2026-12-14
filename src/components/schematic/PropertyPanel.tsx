@@ -1,12 +1,16 @@
+import { useState } from 'react'
 import type { CircuitNode, AnalysisType } from '../../schematic/types'
 import { getLibraryItem, isDigitalKind } from '../../schematic/library'
+import { isParallelCount, MAX_PARALLEL_COUNT, supportsParallel } from '../../schematic/parallel'
 import { messages } from '../../i18n'
 
 type PropertyPanelProps = {
   selectedNode: CircuitNode | null
   analysis: { type: AnalysisType; params: string }
   title: string
+  description: string
   onTitleChange: (title: string) => void
+  onDescriptionChange: (description: string) => void
   onAnalysisChange: (analysis: { type: AnalysisType; params: string }) => void
   onNodeUpdate: (nodeId: string, patch: Partial<CircuitNode['data']>) => void
   onDeleteNode: (nodeId: string) => void
@@ -16,7 +20,9 @@ export function PropertyPanel({
   selectedNode,
   analysis,
   title,
+  description,
   onTitleChange,
+  onDescriptionChange,
   onAnalysisChange,
   onNodeUpdate,
   onDeleteNode,
@@ -30,17 +36,30 @@ export function PropertyPanel({
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto px-3 pb-4 pt-3">
-        <div>
-          <label className="mb-1 block text-[11px] font-medium text-muted">
-            {messages.properties.circuitTitle}
-          </label>
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-medium text-muted">
+            {messages.design.fileName}
+          </span>
           <input
             type="text"
             value={title}
+            placeholder={messages.app.untitledCircuit}
             onChange={(e) => onTitleChange(e.target.value)}
             className="h-8 w-full rounded-md border border-border bg-surface px-2 text-[12.5px] text-foreground outline-none transition-colors hover:border-border-strong focus:border-accent focus:ring-2 focus:ring-accent/20"
           />
-        </div>
+        </label>
+
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-medium text-muted">
+            {messages.properties.circuitDescription}
+          </span>
+          <textarea
+            value={description}
+            rows={3}
+            onChange={(e) => onDescriptionChange(e.target.value)}
+            className="block w-full resize-y rounded-md border border-border bg-surface px-2 py-1.5 text-[12.5px] text-foreground outline-none transition-colors hover:border-border-strong focus:border-accent focus:ring-2 focus:ring-accent/20"
+          />
+        </label>
 
         <div>
           <label className="mb-1 block text-[11px] font-medium text-muted">
@@ -75,6 +94,7 @@ export function PropertyPanel({
 
         {selectedNode ? (
           <NodeProperties
+            key={selectedNode.id}
             node={selectedNode}
             onUpdate={(patch) => onNodeUpdate(selectedNode.id, patch)}
             onDelete={() => onDeleteNode(selectedNode.id)}
@@ -150,6 +170,12 @@ function NodeProperties({
               value={d.value}
               mono
               onChange={(v) => onUpdate({ value: v })}
+            />
+          )}
+          {supportsParallel(d.kind) && (
+            <ParallelCountField
+              count={d.parallelCount ?? 1}
+              onChange={(parallelCount) => onUpdate({ parallelCount })}
             />
           )}
           {d.kind.startsWith('voltage_') && (
@@ -239,6 +265,30 @@ function NodeProperties({
         {messages.properties.delete}
       </button>
     </div>
+  )
+}
+
+function ParallelCountField({ count, onChange }: { count: number; onChange: (value: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <label className="block">
+      <span className="mb-1 block text-[11px] font-medium text-muted">{messages.properties.fieldParallelCount}</span>
+      <input
+        type="number"
+        min={1}
+        max={MAX_PARALLEL_COUNT}
+        step={1}
+        value={draft ?? count}
+        onChange={(event) => {
+          const { value, valueAsNumber } = event.currentTarget
+          setDraft(value)
+          if (isParallelCount(valueAsNumber)) onChange(valueAsNumber)
+        }}
+        onBlur={() => setDraft(null)}
+        onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }}
+        className="h-8 w-full rounded-md border border-border bg-surface px-2 font-mono text-[12.5px] text-foreground outline-none transition-colors hover:border-border-strong focus:border-accent focus:ring-2 focus:ring-accent/20"
+      />
+    </label>
   )
 }
 

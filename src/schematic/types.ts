@@ -26,6 +26,7 @@ export type CircuitNodeData = {
   kind: ComponentKind
   ref: string
   value: string
+  parallelCount?: number
   /** net_label 用 */
   netName?: string
   /** ga_io_in / ga_io_out 用: 0–12 */
@@ -42,6 +43,7 @@ export type AnalysisType = 'tran' | 'ac' | 'op'
 
 export type SchematicDocument = {
   title: string
+  description?: string
   nodes: CircuitNode[]
   edges: CircuitEdge[]
   analysis: {

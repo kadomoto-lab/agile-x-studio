@@ -156,12 +156,28 @@ def ga_bulk_connections(netlist: str, *, skip_title: bool = False) -> Iterator[G
     uses = _top_level_net_uses(tokens for _, tokens in elements)
     explicit_nets = _RAIL_KEYS | {global_net_key(tokens[3]) for _, tokens in io_pad_lines(netlist)}
     wired_pins: set[str] = set()
+    parallel_bulks: dict[tuple[str, str], int] = {}
+    candidates_by_name = {f"X{instance.ref.upper()}": instance for _, instance in candidates}
     for line in lines:
         comment = line.lstrip()
         if comment.startswith("*"):
-            tokens = comment[1:].split()
-            if tokens and tokens[0].upper() == "GA_WIRED_BULK":
-                wired_pins.update(pin.upper() for pin in tokens[1:])
+            tokens = comment[1:].upper().split()
+            if tokens and tokens[0] == "GA_WIRED_BULK":
+                wired_pins.update(tokens[1:])
+            if len(tokens) >= 4 and tokens[0] == "GA_PARALLEL":
+                _, open_pins, *names = tokens
+                first = candidates_by_name.get(names[0])
+                if first is None or len(set(names)) != len(names):
+                    continue
+                if not all(
+                    (copy := candidates_by_name.get(name)) is not None
+                    and copy.subckt == first.subckt and copy.nets == first.nets
+                    for name in names
+                ):
+                    continue
+                for name in names:
+                    for pin in open_pins.split(","):
+                        parallel_bulks[(name[1:], pin)] = len(names)
             continue
         tokens = _strip_comment(line).split()
         if tokens and tokens[0].lower() == ".global":
@@ -172,8 +188,9 @@ def ga_bulk_connections(netlist: str, *, skip_title: bool = False) -> Iterator[G
             if pin not in _BULK_PINS[instance.subckt]:
                 continue
             key = global_net_key(net)
+            # 同じ未配線バルクが並列の個数だけ出現しても、外部配線として扱わない。
             wired = (
-                uses[key] > 1
+                uses[key] > parallel_bulks.get((ref, pin), 1)
                 or key in explicit_nets
                 or ref in wired_pins
                 or f"{ref}:{pin}" in wired_pins
