@@ -264,6 +264,32 @@ export function schematicToNetlist(doc: SchematicDocument): string {
   return lines.join('\n')
 }
 
+/** 回路図で実際に配線したバルク端子を、実行用のネットリストに記録する。 */
+export function netlistWithBulkWiring(netlist: string, doc: SchematicDocument): string {
+  const wiredPins = new Set<PinRef>()
+  for (const edge of doc.edges) {
+    if (!edge.sourceHandle || !edge.targetHandle) continue
+    wiredPins.add(pinKey(edge.source, edge.sourceHandle))
+    wiredPins.add(pinKey(edge.target, edge.targetHandle))
+  }
+
+  const refs: string[] = []
+  for (const node of doc.nodes) {
+    const { kind, ref } = node.data
+    if (!/^\S+$/.test(ref)) continue
+    if (kind === 'gabasecell') {
+      for (const handle of ['vdd', 'vss']) {
+        if (wiredPins.has(pinKey(node.id, handle))) refs.push(`${ref}:${handle.toUpperCase()}`)
+      }
+      continue
+    }
+    if (kind !== 'nmos' && kind !== 'pmos' && kind !== 'moscap') continue
+    const handle = kind === 'moscap' ? 'vss' : 'bulk'
+    if (wiredPins.has(pinKey(node.id, handle))) refs.push(ref)
+  }
+  return refs.length > 0 ? `${netlist}\n* GA_WIRED_BULK ${refs.join(' ')}\n` : netlist
+}
+
 /** True when schematic connectivity/values match the given netlist text. */
 export function schematicMatchesNetlist(
   doc: SchematicDocument,

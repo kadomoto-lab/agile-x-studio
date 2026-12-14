@@ -92,7 +92,7 @@ export default function App() {
     await waitForUiPaint()
 
     try {
-      const { data, info, errors } = await runNetlist(project.netlist)
+      const { data, info, errors } = await runNetlist(project.backendNetlist)
 
       if (info.trim()) {
         info
@@ -139,7 +139,7 @@ export default function App() {
     } finally {
       simLockRef.current = false
     }
-  }, [project.netlist, appendLog])
+  }, [project.backendNetlist, appendLog])
 
   useEffect(() => {
     // サーバ側シミュレータ（ngspice）の確認。`npm run dev` では Vite と API が
@@ -210,7 +210,7 @@ export default function App() {
   const layoutUnsynced =
     project.schematicDirty ||
     layoutSyncedNetlist === null ||
-    project.netlist !== layoutSyncedNetlist
+    project.backendNetlist !== layoutSyncedNetlist
 
   const downloadWaveform = () => {
     if (!simResult || isSimulating) return
@@ -308,18 +308,18 @@ export default function App() {
               onSchematicUndo={project.undoSchematic}
               onSchematicRedo={project.redoSchematic}
               netlist={project.netlist}
+              backendNetlist={project.backendNetlist}
               onNetlistChange={project.onNetlistChange}
               schematicDirty={project.schematicDirty}
               layoutUnsynced={layoutUnsynced}
               gdsRevision={gdsRevision}
-              onLayoutSynced={(revision, syncedNetlist) => {
+              onLayoutSynced={(revision, syncedNetlist, fromSchematic) => {
                 setGdsRevision(revision)
                 setLayoutSyncedNetlist(syncedNetlist)
+                if (fromSchematic) appendLog(messages.app.logSchematicSynced)
               }}
-              onSaveFromSchematic={(nl) => {
-                project.saveFromSchematic(nl)
-                appendLog(messages.app.logSchematicSynced)
-              }}
+              onLayoutSyncFailed={(message) => appendLog(`ERROR: ${message}`)}
+              onSaveFromSchematic={project.saveFromSchematic}
               readOnly={isBusy}
             />
           </section>

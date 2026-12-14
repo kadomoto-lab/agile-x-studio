@@ -5,7 +5,7 @@ import { SchematicEditor } from './SchematicEditor'
 import { GdsViewer } from './GdsViewer'
 import type { SchematicDocument } from '../schematic/types'
 import type { SchematicUndoPoint } from '../hooks/useCircuitProject'
-import { schematicToNetlist } from '../schematic/netlist'
+import { netlistWithBulkWiring, schematicToNetlist } from '../schematic/netlist'
 import { parseSchematicFile, schematicFilename, SchematicFileError } from '../schematic/file'
 import { downloadSchematic } from '../schematic/saveFile'
 import { syncLayout } from '../lib/layoutApi'
@@ -26,12 +26,14 @@ type DesignPaneProps = {
   onSchematicUndo: () => void
   onSchematicRedo: () => void
   netlist: string
+  backendNetlist: string
   onNetlistChange: (value: string) => void
   schematicDirty: boolean
   layoutUnsynced: boolean
   gdsRevision: number
-  onSaveFromSchematic: (netlist: string) => void
-  onLayoutSynced: (revision: number, syncedNetlist: string) => void
+  onSaveFromSchematic: (netlist: string, backendNetlist: string) => void
+  onLayoutSynced: (revision: number, syncedNetlist: string, fromSchematic: boolean) => void
+  onLayoutSyncFailed: (message: string) => void
   readOnly?: boolean
 }
 
@@ -47,12 +49,14 @@ export function DesignPane({
   onSchematicUndo,
   onSchematicRedo,
   netlist,
+  backendNetlist,
   onNetlistChange,
   schematicDirty,
   layoutUnsynced,
   gdsRevision,
   onSaveFromSchematic,
   onLayoutSynced,
+  onLayoutSyncFailed,
   readOnly,
 }: DesignPaneProps) {
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -100,37 +104,22 @@ export function DesignPane({
     }
   }
 
-  const runLayoutSync = async (netlistText: string) => {
-    const layout = await syncLayout(netlistText)
-    onLayoutSynced(layout.revision, netlistText)
-    return layout
-  }
-
-  const handleSaveFromSchematic = async () => {
+  const handleLayoutSync = async (fromSchematic: boolean) => {
     setSaving(true)
     setSaveError(null)
     try {
-      const generated = schematicToNetlist(schematic)
-      onSaveFromSchematic(generated)
-      const layout = await runLayoutSync(generated)
-      setSaveError(null)
-      return layout.path
+      let netlistText = backendNetlist
+      if (fromSchematic) {
+        const generated = schematicToNetlist(schematic)
+        netlistText = netlistWithBulkWiring(generated, schematic)
+        onSaveFromSchematic(generated, netlistText)
+      }
+      const layout = await syncLayout(netlistText)
+      onLayoutSynced(layout.revision, netlistText, fromSchematic)
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err))
-      return undefined
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleSyncLayoutFromNetlist = async () => {
-    setSaving(true)
-    setSaveError(null)
-    try {
-      await runLayoutSync(netlist)
-      setSaveError(null)
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err))
+      const message = err instanceof Error ? err.message : String(err)
+      setSaveError(message)
+      onLayoutSyncFailed(message)
     } finally {
       setSaving(false)
     }
@@ -177,7 +166,7 @@ export function DesignPane({
             <button
               type="button"
               disabled={readOnly || saving || importing}
-              onClick={() => void handleSaveFromSchematic()}
+              onClick={() => void handleLayoutSync(true)}
               className={SECONDARY_BTN}
             >
               {saving ? (
@@ -200,7 +189,7 @@ export function DesignPane({
             <button
               type="button"
               disabled={readOnly || saving || importing}
-              onClick={() => void handleSyncLayoutFromNetlist()}
+              onClick={() => void handleLayoutSync(false)}
               className={SECONDARY_BTN}
             >
               {saving ? (

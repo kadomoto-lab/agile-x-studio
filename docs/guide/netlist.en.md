@@ -49,11 +49,15 @@ when you write one by hand, copy them from a sample or from
 | `Z__GABASECELL` | `G1 G2 N1 N2 N3 P1 P2 P3 VDD VSS` | one base cell (pins connected directly) |
 | `NMOS` | `D G S VSS` | one base cell |
 | `PMOS` | `D G S VDD` | one base cell |
-| `MOSCAP` | `PLUS MINUS VSS` | one base cell (the extra 100 fF is part of the SPICE model) |
+| `MOSCAP` | `PLUS MINUS VSS` | one base cell (`G1` at `PLUS`, `N1` and `N2` at `MINUS`) |
 
 `INV`, `NAND2` and `NOR2` are all `Z__GABASECELL` with its pins wired differently. The transistors use the LEVEL=1
-models `NMOSMOD1` and `PMOSMOD1` (L = 0.18 µm, NMOS W = 64 µm, PMOS W = 87.68 µm), and the base cell's internal nodes
-carry 100 fF capacitors.
+models `NMOSMOD1` and `PMOSMOD1` (L = 0.18 µm, NMOS W = 64 µm, PMOS W = 87.68 µm).
+
+The base cell approximates capacitance with fixed 50 fF capacitors from `G1` to each of `N1`, `N2`, `P1` and `P2`,
+and from `G2` to each of `N2`, `N3`, `P2` and `P3`. Each `N` and `P` terminal has 100 fF to ground (`0`).
+`MOSCAP` uses the same NMOS-side capacitances. With `N1` and `N2` tied, they total 100 fF between `PLUS` and `MINUS`
+and 200 fF between `MINUS` and ground.
 
 ## Lines placed on the gate array
 
@@ -66,6 +70,13 @@ A layout sync places only the lines that:
 Sources, R, C and L are used in simulation. The base cell's bulk connections are fixed to the supply rails in the
 layout. The METAL5 router connects nets named `VDD`, `VSS` or `0` to those rails.
 
+When running a simulation, Studio connects open NMOS and MOSCAP bulk terminals to `0` and open PMOS bulk terminals
+to `VDD`. For `Z__GABASECELL`, it connects an open `VDD` terminal to `VDD` and an open `VSS` terminal to `0`.
+Explicit connections are used as given. Layout sync accepts open terminals and requires wired terminals
+on the VSS side to be connected to `0` or `VSS`, and wired terminals on the VDD side to be connected to `VDD`.
+
+Layout sync matches ASCII letters in net names case-insensitively, including net names in `GA_IO` bindings.
+
 ## I/O pads { #ga-io }
 
 To connect a net to a chip I/O pad, add a comment line of this form:
@@ -77,7 +88,7 @@ To connect a net to a chip I/O pad, add a comment line of this form:
 
 - There are 13 `IN` and 13 `OUT` pads, numbered `0`–`12`. Their positions are in
   [Gate array](../reference/gate-array.md#io-pads).
-- To SPICE it is a comment, so it does not affect the simulation.
+- ngspice treats these lines as comments.
 - In the schematic, the **Input** / **Output** symbols write these lines.
 
 Example: bring `a0` in through input pad 0 and `cout` out through output pad 4:

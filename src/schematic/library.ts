@@ -200,7 +200,7 @@ export const COMPONENT_LIBRARY: LibraryItem[] = [
     shortLabel: 'MCAP',
     category: 'digital',
     defaultValue: SPICE_SUBCKT_NAMES.moscap,
-    description: 'Gate-connected NMOS + 100f (MOSCAP)',
+    description: 'NMOS with tied drain and source (GA capacitance model)',
     spicePrefix: 'U',
     spiceSubckt: SPICE_SUBCKT_NAMES.moscap,
     spiceTemplate: 'X{ref} {plus} {minus} {vss} MOSCAP',

@@ -8,7 +8,7 @@ import {
   type SampleId,
 } from '../samples/circuits'
 import { netlistToSchematic } from '../schematic/netlistToSchematic'
-import { schematicToNetlist } from '../schematic/netlist'
+import { netlistWithBulkWiring, schematicToNetlist } from '../schematic/netlist'
 import type { DesignTab } from '../components/DesignPane'
 
 /** 回路図の編集を取り消し履歴に積むときの情報 */
@@ -25,7 +25,7 @@ const MERGE_MS = 1000
 /** 回路図から生成されるネットリスト（生成できない回路図は null） */
 function netlistOf(doc: SchematicDocument): string | null {
   try {
-    return schematicToNetlist(doc)
+    return netlistWithBulkWiring(schematicToNetlist(doc), doc)
   } catch {
     return null
   }
@@ -36,6 +36,7 @@ export function useCircuitProject() {
   const [schematicFileName, setSchematicFileName] = useState<string | null>(null)
   const [schematic, setSchematicState] = useState<SchematicDocument>(DEFAULT_SCHEMATIC)
   const [netlist, setNetlist] = useState(DEFAULT_NETLIST)
+  const [backendNetlist, setBackendNetlist] = useState(DEFAULT_NETLIST)
   const [designTab, setDesignTab] = useState<DesignTab>('schematic')
   const [schematicDirty, setSchematicDirty] = useState(false)
   const [netlistSource, setNetlistSource] = useState<'schematic' | 'manual'>(
@@ -118,6 +119,7 @@ export function useCircuitProject() {
     (value: string) => {
       netlistRef.current = value
       setNetlist(value)
+      setBackendNetlist(value)
       setNetlistSource('manual')
       const imported = netlistToSchematic(value)
       if (imported) {
@@ -133,10 +135,11 @@ export function useCircuitProject() {
     [setSchematic, resetHistory, markSynced],
   )
 
-  const saveFromSchematic = useCallback((generated: string) => {
+  const saveFromSchematic = useCallback((generated: string, forBackend: string) => {
     netlistRef.current = generated
     setNetlist(generated)
-    syncedSchematicNetlist.current = generated
+    setBackendNetlist(forBackend)
+    syncedSchematicNetlist.current = forBackend
     setSchematicDirty(false)
     setNetlistSource('schematic')
   }, [])
@@ -156,6 +159,7 @@ export function useCircuitProject() {
       setSchematicFileName(null)
       netlistRef.current = generated
       setNetlist(generated)
+      setBackendNetlist(generated)
       setNetlistSource('schematic')
       if (imported) {
         setSchematic(imported)
@@ -175,6 +179,7 @@ export function useCircuitProject() {
     setSchematicFileName,
     schematic,
     netlist,
+    backendNetlist,
     designTab,
     schematicDirty,
     netlistSource,

@@ -25,6 +25,7 @@ from server.ga_jumper_climb import (
     row_origin_y,
     vertical_crosses_power_bus,
 )
+from server.ga_netlist import global_net_key, io_pad_lines
 from server.ga_placement import _cell_lookup
 from server.ga_obstacles import (
     GRID_PITCH_UM,
@@ -86,7 +87,7 @@ class IoPadBinding:
 
     @property
     def net_key(self) -> str:
-        return f"g:{self.net}"
+        return global_net_key(self.net)
 
     def pad_xy(
         self,
@@ -106,13 +107,7 @@ class IoPadBinding:
 def parse_io_pad_bindings(netlist: str) -> list[IoPadBinding]:
     seen: set[tuple[str, int]] = set()
     bindings: list[IoPadBinding] = []
-    for raw in netlist.splitlines():
-        stripped = raw.strip()
-        if stripped.startswith("*"):
-            stripped = stripped[1:].strip()
-        parts = stripped.strip().split()
-        if len(parts) < 4 or parts[0].upper() != "GA_IO":
-            continue
+    for raw, parts in io_pad_lines(netlist):
         # 指定の誤りは黙って無視せず、同期のエラーとして返す（配線されない理由が分からなくなるため）
         direction = parts[1].upper()
         if direction not in ("IN", "OUT"):

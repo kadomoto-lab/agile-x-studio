@@ -26,6 +26,8 @@ from pathlib import Path
 
 import numpy as np
 
+from server.ga_netlist import fill_open_bulk_connections
+
 DEFAULT_TIMEOUT_S = float(os.environ.get("AGILEX_SIM_TIMEOUT", "120"))
 # 返す波形の最大点数。超える場合は区間ごとの最小・最大点を残して間引く
 # （細いスパイクを落とさない）。描画は画面解像度なので表示上の差はない。
@@ -142,6 +144,7 @@ def prepare_netlist(netlist: str) -> tuple[str, bool]:
     controls = _CONTROL_RE.findall(text)
     if any(_FORBIDDEN_CONTROL_RE.search(block) for block in controls):
         raise NetlistRejected(".control blocks may not run external commands (shell/exec)")
+    text = fill_open_bulk_connections(text)
     if controls:
         return _quit_after_control(text), False
     if _MEAS_RE.search(text):

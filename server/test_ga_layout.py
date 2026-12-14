@@ -30,7 +30,7 @@ SPICE_PREAMBLE = """* GA base cell library
 .SUBCKT Z__GABASECELL G1 G2 N1 N2 N3 P1 P2 P3 VDD VSS
 .ENDS
 .SUBCKT INV IN OUT VDD VSS
-X_BC IN IN OUT VSS OUT OUT VDD OUT VDD VSS Z__GABASECELL
+X_BC IN IN VSS OUT VSS VDD OUT VDD VDD VSS Z__GABASECELL
 .ENDS
 .SUBCKT NOR2 A B OUT VDD VSS
 X_BC A B OUT VSS OUT OUT _NOR2_PMID VDD VDD VSS Z__GABASECELL
@@ -181,7 +181,7 @@ X_BC A B OUT _NAND2_NMID VSS OUT VDD OUT VDD VSS Z__GABASECELL
 X_BC A B OUT VSS OUT OUT _NOR2_PMID VDD VDD VSS Z__GABASECELL
 .ENDS
 .SUBCKT INV IN OUT VDD VSS
-X_BC IN IN OUT VSS OUT OUT VDD OUT VDD VSS Z__GABASECELL
+X_BC IN IN VSS OUT VSS VDD OUT VDD VDD VSS Z__GABASECELL
 .ENDS
 """
 
@@ -198,12 +198,100 @@ def test_internal_x_bc_not_top_level_instance() -> None:
     """X_BC 行がタイトル漏れ等でトップレベルにあっても配置対象にしない。"""
     netlist = (
         SPICE_PREAMBLE
-        + "\nX_BC IN IN OUT VSS OUT OUT VDD OUT VDD VSS Z__GABASECELL\n"
+        + "\nX_BC IN IN VSS OUT VSS VDD OUT VDD VDD VSS Z__GABASECELL\n"
         + "XU1 n1 n2 VDD 0 INV\n"
     )
     instances = parse_ga_instances(netlist)
     assert len(instances) == 1
     assert instances[0].ref == "U1"
+
+
+def test_layout_validates_wired_bulk_connections() -> None:
+    from tempfile import TemporaryDirectory
+
+    base_cell = "XG g1 g2 n1 n2 n3 p1 p2 p3 {} {} Z__GABASECELL"
+    invalid_connections = (
+        ("XN out in 0 body NMOS\nVbias BODY 0 0.5", "XN (NMOS)", "VSS", "body"),
+        ("XN out in source source NMOS", "XN (NMOS)", "VSS", "source"),
+        ("XC plus minus bias MOSCAP\n* GA_IO IN 0 bias", "XC (MOSCAP)", "VSS", "bias"),
+        ("XP out in VDD 0 PMOS", "XP (PMOS)", "VDD", "0"),
+        ("XP out in VDD body PMOS\n* GA_WIRED_BULK p", "XP (PMOS)", "VDD", "body"),
+        (
+            base_cell.format("supply", "openvss") + "\n* GA_WIRED_BULK g:VDD",
+            "XG (Z__GABASECELL)", "VDD", "supply",
+        ),
+        (
+            base_cell.format("openvdd", "body") + "\nVbias BODY 0 0.5",
+            "XG (Z__GABASECELL)", "VSS", "body",
+        ),
+        (base_cell.format("vDd", "VDD"), "XG (Z__GABASECELL)", "VSS", "VDD"),
+    )
+    valid_connections = (
+        "XU1 n10 n11 n12 n13 INV",
+        "XN n10 n11 n12 n13 NMOS",
+        "XC n10 n11 bias MOSCAP",
+        "XP out in VDD openbulk PMOS",
+        "XP out in VDD vDd PMOS",
+        "XN out in 0 0 NMOS",
+        "XN out in 0 vSs NMOS",
+        base_cell.format("openvdd", "openvss"),
+        base_cell.format("vDd", "vSs"),
+    )
+    with TemporaryDirectory() as temp:
+        out = Path(temp) / "bulk.gds"
+        for elements, instance, pin, net in invalid_connections:
+            try:
+                sync_ga_layout(f"* Invalid bulk connection\n{elements}\n.end\n", out)
+            except RuntimeError as exc:
+                assert f"{instance} bulk pin {pin} is connected to {net!r}" in str(exc)
+            else:
+                raise AssertionError(f"accepted invalid bulk connection: {elements}")
+            assert not out.exists()
+
+        for instance in valid_connections:
+            gf.clear_cache()
+            result = sync_ga_layout(f"* Valid bulk connection\n{instance}\n.end\n", out)
+            assert result["verified"], instance
+
+
+def test_simulation_connects_only_open_bulk_pins() -> None:
+    from server.spice import prepare_netlist
+
+    netlist = """* Bulk defaults
+.SUBCKT custom in out
+XNested out in 0 nested NMOS
+.ENDS
+XN out in 0 ntap NMOS
+XC plus minus ctap MOSCAP
+XP out in VDD ptap PMOS
+XBiased out in 0 bias NMOS
+Vbias BIAS 0 0.5
+XWiredRail out in VDD 0 PMOS
+XPad plus minus padbulk MOSCAP
+* GA_IO IN 0 PADBULK
+XGlobal out in 0 vbulk NMOS
+.global VBULK
+XLabel plus minus labeled MOSCAP
+XGA g1 g2 n1 n2 n3 p1 p2 p3  ga_vdd\tga_vss z__gabasecell  * preserve spacing
+XHigh g1 g2 n1 n2 n3 p1 p2 p3 high_label high_open Z__GABASECELL
+XLow g1 g2 n1 n2 n3 p1 p2 p3 low_open low_label Z__GABASECELL
+XDriven g1 g2 n1 n2 n3 p1 p2 p3 drive_high drive_low Z__GABASECELL
+Vhi DRIVE_HIGH 0 1.5
+Vlo drive_low 0 0.2
+XU1 n10 n11 n12 n13 INV
+.end
+* GA_WIRED_BULK label high:vdd low:VSS
+"""
+    prepared, use_dash_r = prepare_netlist(netlist)
+    assert use_dash_r
+    assert prepared == (
+        netlist.replace("XN out in 0 ntap NMOS", "XN out in 0 0 NMOS")
+        .replace("XC plus minus ctap MOSCAP", "XC plus minus 0 MOSCAP")
+        .replace("XP out in VDD ptap PMOS", "XP out in VDD VDD PMOS")
+        .replace("ga_vdd\tga_vss z__gabasecell", "VDD\t0 z__gabasecell")
+        .replace("high_label high_open Z__GABASECELL", "high_label 0 Z__GABASECELL")
+        .replace("low_open low_label Z__GABASECELL", "VDD low_label Z__GABASECELL")
+    )
 
 
 def test_spice_preamble_matches_primitives() -> None:
@@ -237,7 +325,7 @@ def test_spice_preamble_matches_primitives() -> None:
 
 
 def test_gabasecell_ts_matches_primitives() -> None:
-    """src/schematic/spice/gabasecell.ts の X_BC 行が primitives.json と一致すること。"""
+    """SPICE の素子行とベースセルへの端子割り当てが primitives.json と一致すること。"""
     import re
 
     from server.fab import load_primitive_catalog
@@ -255,6 +343,13 @@ def test_gabasecell_ts_matches_primitives() -> None:
         )
     )
     catalog = load_primitive_catalog()
+    base_cell = catalog["baseCell"]
+    base_cell_name = base_cell["name"]
+    base_ports_match = re.search(
+        rf"^\.SUBCKT {re.escape(base_cell_name)}[ \t]+([^\n]+)", preamble, re.MULTILINE
+    )
+    assert base_ports_match is not None, f"{base_cell_name}: subcircuit not found"
+    base_ports = base_ports_match.group(1).split()
     for primitive in catalog.get("primitives", []):
         subckt = primitive.get("spiceSubckt")
         if subckt not in subckt_blocks:
@@ -269,6 +364,44 @@ def test_gabasecell_ts_matches_primitives() -> None:
                 f"  primitives: {expected}\n"
                 f"  gabasecell: {body.strip()!r}"
             )
+            words = expected.split()
+            if words[-1] == base_cell_name:
+                spice_nets = dict(zip(base_ports, words[1:-1], strict=True))
+                expected_pin_map = {pin: spice_nets[pin] for pin in base_cell["pinOrder"]}
+                layout_pin_map = {mapping["gatePin"]: mapping["net"] for mapping in gate["pinMap"]}
+                assert layout_pin_map == expected_pin_map, (
+                    f"{subckt}: base cell pin map mismatch\n"
+                    f"  layout: {layout_pin_map}\n"
+                    f"  SPICE:  {expected_pin_map}"
+                )
+
+
+def test_ga_capacitance_in_both_spice_libraries() -> None:
+    import re
+
+    expected = {
+        "Z__GABASECELL": [
+            (gate, pin, "{Z__GA_GATE_CAP}")
+            for gate, pins in (("G1", ("N1", "N2", "P1", "P2")), ("G2", ("N2", "N3", "P2", "P3")))
+            for pin in pins
+        ] + [
+            (pin, "0", "{Z__GA_DIFFUSION_CAP}") for pin in ("N1", "N2", "N3", "P1", "P2", "P3")
+        ],
+        "MOSCAP": [
+            ("PLUS", "MINUS", "{2*Z__GA_GATE_CAP}"),
+            ("MINUS", "0", "{2*Z__GA_DIFFUSION_CAP}"),
+        ],
+    }
+    for path in ("public/spice/z_gabasecell.sp", "src/schematic/spice/gabasecell.ts"):
+        text = (ROOT / path).read_text(encoding="utf-8")
+        assert ".PARAM Z__GA_GATE_CAP=50f Z__GA_DIFFUSION_CAP=100f" in text, path
+        for subckt, caps in expected.items():
+            body = re.search(rf"^\.SUBCKT {subckt} [^\n]+\n(.*?)^\.ENDS", text, re.M | re.S)
+            assert body is not None, (path, subckt)
+            actual = [
+                tuple(line.split()[1:]) for line in body.group(1).splitlines() if line.startswith("C")
+            ]
+            assert sorted(actual) == sorted(caps), (path, subckt, actual)
 
 
 def _assert_sync(
@@ -728,6 +861,30 @@ def test_invalid_io_pad_lines_rejected() -> None:
         raise AssertionError(f"accepted invalid GA_IO: {bad!r}")
 
 
+def test_layout_matches_net_names_case_insensitively() -> None:
+    from server.ga_io_pads import parse_io_pad_bindings
+
+    netlist = SPICE_PREAMBLE + """
+XU1 in OUT vdd 0 INV
+XU2 out Result VDD 0 INV
+* GA_IO OUT 0 rEsUlT
+"""
+    instances = parse_ga_instances(netlist)
+    assert instances[0].nets["OUT"] == "OUT"
+    problem = build_layout_problem(instances)
+    assert {endpoint.component_ref for endpoint in problem.net_groups["g:out"]} == {"U1", "U2"}
+    (binding,) = parse_io_pad_bindings(netlist)
+    assert binding.net == "rEsUlT"
+    assert binding.net_key == "g:result"
+    assert binding.net_key in problem.net_groups
+    _assert_sync(
+        "Mixed-case nets and I/O",
+        netlist,
+        expected_gates=2,
+        out_name="test_mixed_case_net_names.gds",
+    )
+
+
 def test_layout_tiles_render() -> None:
     """サーバ側のレイアウト描画: 範囲・レイヤ・タイル・マスク付きの画像が返る。"""
     from server.layout_view import LayoutRenderer, layer_mask_for_test
@@ -752,8 +909,11 @@ def test_layout_tiles_render() -> None:
 def main() -> None:
     test_preamble_subckts_ignored()
     test_internal_x_bc_not_top_level_instance()
+    test_layout_validates_wired_bulk_connections()
+    test_simulation_connects_only_open_bulk_pins()
     test_spice_preamble_matches_primitives()
     test_gabasecell_ts_matches_primitives()
+    test_ga_capacitance_in_both_spice_libraries()
     test_inv_chain_sync()
     test_inv_chain_3x_sync()
     test_inv_chain_3x_n2_n3_clearance()
@@ -768,6 +928,7 @@ def main() -> None:
     test_multi_row_fanout_and_mixed_sync()
     test_verifier_detects_short_and_open()
     test_invalid_io_pad_lines_rejected()
+    test_layout_matches_net_names_case_insensitively()
     test_layout_tiles_render()
     print("all ga layout tests passed")
 

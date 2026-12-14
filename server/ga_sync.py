@@ -24,7 +24,7 @@ from server.ga_extract import (
 )
 from server.ga_grid_router import PaintGrid
 from server.ga_io_pads import parse_io_pad_bindings, route_io_pads
-from server.ga_netlist import parse_ga_instances
+from server.ga_netlist import ga_bulk_connections, global_net_key, parse_ga_instances
 from server.ga_obstacles import load_jumper_pairs, load_m5_obstacle_boxes
 from server.ga_overlay import generate_overlay_gds
 from server.ga_jumper_climb import connect_global_cross_row, ga_site_for_gate
@@ -534,6 +534,17 @@ def _route_signal_nets(
     return all_segments
 
 
+def _validate_bulk_connections(netlist: str) -> None:
+    for bulk in ga_bulk_connections(netlist):
+        if bulk.wired and net_kind(global_net_key(bulk.net)) != bulk.pin.lower():
+            instance = bulk.instance
+            required = "GND (0 or VSS)" if bulk.default_net == "0" else "VDD"
+            raise RuntimeError(
+                f"X{instance.ref} ({instance.subckt}) bulk pin {bulk.pin} is connected to {bulk.net!r}. "
+                f"The layout requires {required}."
+            )
+
+
 def sync_ga_layout(
     netlist: str,
     overlay_path: Path,
@@ -542,6 +553,7 @@ def sync_ga_layout(
 ) -> dict:
     instances = parse_ga_instances(netlist)
     io_bindings = parse_io_pad_bindings(netlist)
+    _validate_bulk_connections(netlist)
     if not instances:
         generate_overlay_gds([], overlay_path)
         return {

@@ -26,10 +26,10 @@ A base cell holds two PMOS and two NMOS transistors, whose terminals come out as
 
 ```spice
 .SUBCKT Z__GABASECELL G1 G2 N1 N2 N3 P1 P2 P3 VDD VSS
-MP1 P3 G1 P2 VDD PMOSMOD1 L=0.18u W=87.68u
-MP2 P1 G2 P2 VDD PMOSMOD1 L=0.18u W=87.68u
-MN1 N3 G1 N2 VSS NMOSMOD1 L=0.18u W=64u
-MN2 N1 G2 N2 VSS NMOSMOD1 L=0.18u W=64u
+MP1 P3 G2 P2 VDD PMOSMOD1 L=0.18u W=87.68u
+MP2 P1 G1 P2 VDD PMOSMOD1 L=0.18u W=87.68u
+MN1 N3 G2 N2 VSS NMOSMOD1 L=0.18u W=64u
+MN2 N1 G1 N2 VSS NMOSMOD1 L=0.18u W=64u
 .ENDS
 ```
 
@@ -52,7 +52,7 @@ Each pin is a column of six terminal pads connected in lower metal, so a route c
 
 | Gate | G1 | G2 | N1 | N2 | N3 | P1 | P2 | P3 |
 |---|---|---|---|---|---|---|---|---|
-| `INV` | IN | IN | OUT | VSS | OUT | OUT | VDD | OUT |
+| `INV` | IN | IN | VSS | OUT | VSS | VDD | OUT | VDD |
 | `NAND2` | A | B | OUT | (internal) | VSS | OUT | VDD | OUT |
 | `NOR2` | A | B | OUT | VSS | OUT | OUT | (internal) | VDD |
 
