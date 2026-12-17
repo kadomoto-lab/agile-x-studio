@@ -7,12 +7,13 @@ const ja: Messages = {
 
   app: {
     runSimulation: 'シミュレーション実行',
-    running: '実行中…',
+    stopSimulation: 'シミュレーション中止',
     waveform: '波形',
     waveformPts: (points, signals) =>
       `${signals} 信号 · ${points.toLocaleString('ja-JP')} 点`,
     console: 'コンソール',
     logSimStart: '> シミュレーション開始…',
+    logSimCancelled: '> シミュレーションを中止しました',
     logSimComplete: (traces, points, dataType) =>
       `> 完了: ${traces} トレース, ${points} ポイント (${dataType})`,
     logEngineLoading: '> サーバ側シミュレータを確認中…',

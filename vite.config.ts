@@ -19,6 +19,17 @@ export default defineConfig({
       '/api': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
+        configure(proxy) {
+          proxy.on('proxyReq', (upstream, request, response) => {
+            if (request.method !== 'POST' || request.url !== '/api/simulate') return
+            // シミュレーション API の応答ヘッダーを待っている間も、中止を中継する。
+            const abort = () => {
+              if (!response.writableFinished) upstream.destroy()
+            }
+            if (response.destroyed) abort()
+            else response.once('close', abort)
+          })
+        },
       },
     },
   },

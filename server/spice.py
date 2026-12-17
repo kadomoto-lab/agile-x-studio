@@ -23,6 +23,7 @@ import tempfile
 import time
 from functools import lru_cache
 from pathlib import Path
+from threading import Event
 
 import numpy as np
 
@@ -48,6 +49,10 @@ class SimulationError(RuntimeError):
 
 class NetlistRejected(SimulationError):
     """受け付けられないネットリスト（大きすぎる・外部コマンド実行を含む）。"""
+
+
+class SimulationCancelled(SimulationError):
+    """波形が返る前にクライアントがリクエストを中断した。"""
 
 
 # ------------------------------------------------------------------ ngspice の検出
@@ -313,6 +318,21 @@ def _kill_group(proc: subprocess.Popen) -> None:
             pass
 
 
+def _collect_process_output(proc: subprocess.Popen, timeout_s: float, cancelled: Event | None) -> bytes:
+    if cancelled is None:
+        return proc.communicate(timeout=timeout_s)[0]
+
+    deadline = time.monotonic() + timeout_s
+    while not cancelled.is_set():
+        remaining = max(0.0, deadline - time.monotonic())
+        try:
+            return proc.communicate(timeout=min(remaining, 0.1))[0]
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                raise
+    raise SimulationCancelled()
+
+
 _LOG_NOISE_RE = re.compile(r"DRAM|pages =|program size|^\s*Stack =", re.I)
 _ERROR_LINE_RE = re.compile(r"^\s*(error|fatal)\b|\berror:", re.I)
 
@@ -332,6 +352,7 @@ def run_netlist(
     *,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     max_points: int = DEFAULT_MAX_POINTS,
+    cancelled: Event | None = None,
 ) -> dict:
     """ネットリストを ngspice で実行し {data, info, errors, ...} を返す。
 
@@ -352,6 +373,8 @@ def run_netlist(
             cmd += ["-r", "out.raw"]
         cmd.append("netlist.cir")
         env = {**os.environ, "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS", "1")}
+        if cancelled is not None and cancelled.is_set():
+            raise SimulationCancelled()
         t0 = time.monotonic()
         proc = subprocess.Popen(
             cmd,
@@ -364,11 +387,17 @@ def run_netlist(
         )
         timed_out = False
         try:
-            stdout, _ = proc.communicate(timeout=timeout_s)
+            stdout = _collect_process_output(proc, timeout_s, cancelled)
+        except SimulationCancelled:
+            _kill_group(proc)
+            proc.communicate()
+            raise
         except subprocess.TimeoutExpired:
             timed_out = True
             _kill_group(proc)
             stdout, _ = proc.communicate()
+        if cancelled is not None and cancelled.is_set():
+            raise SimulationCancelled()
         elapsed = time.monotonic() - t0
 
         log_path = d / "log.txt"
@@ -381,13 +410,13 @@ def run_netlist(
             errors.append(f"ngspice exited with status {proc.returncode}")
 
         plots: list[dict] = []
-        raws = sorted(d.glob("*.raw"), key=lambda p: p.stat().st_mtime)
-        for raw in raws:
-            try:
-                plots.extend(read_raw_plots(raw))
-            except (ValueError, KeyError, IndexError) as exc:
-                errors.append(f"could not read {raw.name}: {exc}")
-        plot = None if timed_out else _pick_plot(plots)
+        if not timed_out:
+            for raw in sorted(d.glob("*.raw"), key=lambda p: p.stat().st_mtime):
+                try:
+                    plots.extend(read_raw_plots(raw))
+                except (ValueError, KeyError, IndexError) as exc:
+                    errors.append(f"could not read {raw.name}: {exc}")
+        plot = _pick_plot(plots)
 
         info_lines = [
             f"ngspice: {_version(ngspice) or ngspice} (server)",

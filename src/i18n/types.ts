@@ -8,11 +8,12 @@ export type Messages = {
 
   app: {
     runSimulation: string
-    running: string
+    stopSimulation: string
     waveform: string
     waveformPts: (points: number, signals: number) => string
     console: string
     logSimStart: string
+    logSimCancelled: string
     logSimComplete: (traces: number, points: number, dataType: string) => string
     logEngineLoading: string
     logEngineReady: (version: string) => string

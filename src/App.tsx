@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Play, Loader2, Download, FolderOpen, Plus } from 'lucide-react'
+import { Play, Square, Download, FolderOpen, Plus } from 'lucide-react'
 import { DesignPane } from './components/DesignPane'
 import { WaveformViewer } from './components/WaveformViewer'
 import { Console } from './components/Console'
@@ -84,15 +84,25 @@ export default function App() {
   const sampleDialog = useRef<HTMLDialogElement>(null)
   const saveDialog = useRef<HTMLDialogElement>(null)
 
-  const simLockRef = useRef(false)
+  const simulationAbortRef = useRef<AbortController | null>(null)
 
   const appendLog = useCallback((line: string) => {
     setConsoleLines((prev) => [...prev.slice(-200), line])
   }, [])
 
+  const stopSimulation = useCallback(() => {
+    const controller = simulationAbortRef.current
+    if (!controller) return
+    simulationAbortRef.current = null
+    controller.abort()
+    setIsSimulating(false)
+    appendLog(messages.app.logSimCancelled)
+  }, [appendLog])
+
   const runSimulation = useCallback(async () => {
-    if (simLockRef.current) return
-    simLockRef.current = true
+    if (simulationAbortRef.current) return
+    const controller = new AbortController()
+    simulationAbortRef.current = controller
     const startedAt = performance.now()
 
     try {
@@ -100,8 +110,10 @@ export default function App() {
       flushSync(() => setIsSimulating(true))
       appendLog(messages.app.logSimStart)
       await waitForUiPaint()
+      controller.signal.throwIfAborted()
 
-      const { data, info, errors } = await runNetlist(netlist)
+      const { data, info, errors } = await runNetlist(netlist, controller.signal)
+      controller.signal.throwIfAborted()
 
       if (info.trim()) {
         info
@@ -119,6 +131,12 @@ export default function App() {
       }
 
       const wf = resultToWaveform(data, readNetlistSignals(netlist))
+      const remaining = MIN_RUNNING_DISPLAY_MS - (performance.now() - startedAt)
+      if (remaining > 0) {
+        await sleep(remaining)
+      }
+      controller.signal.throwIfAborted()
+
       appendLog(
         messages.app.logSimComplete(
           wf.traces.length,
@@ -126,21 +144,18 @@ export default function App() {
           data.dataType,
         ),
       )
-
-      const remaining = MIN_RUNNING_DISPLAY_MS - (performance.now() - startedAt)
-      if (remaining > 0) {
-        await sleep(remaining)
-      }
-
       setSimulation({ data, plot: wf })
       setStatus('ready')
     } catch (err) {
+      if (controller.signal.aborted) return
       const message = err instanceof Error ? err.message : String(err)
       appendLog(`ERROR: ${message}`)
       setStatus('error')
     } finally {
-      simLockRef.current = false
-      setIsSimulating(false)
+      if (simulationAbortRef.current === controller) {
+        simulationAbortRef.current = null
+        setIsSimulating(false)
+      }
     }
   }, [prepareSimulationNetlist, appendLog])
 
@@ -350,17 +365,17 @@ export default function App() {
           <LanguageToggle />
           <button
             type="button"
-            disabled={!canRun}
-            onClick={runSimulation}
-            className="flex h-9 items-center gap-2 rounded-md bg-ax-blue px-4 text-[13px] font-semibold text-on-navy transition-colors hover:bg-ax-blue-light active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={!isSimulating && !canRun}
+            onClick={isSimulating ? stopSimulation : runSimulation}
+            className={`flex h-9 min-w-48 items-center justify-center gap-2 rounded-md px-4 text-[13px] font-semibold text-on-navy transition-colors active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 ${isSimulating ? 'bg-danger hover:bg-danger/90' : 'bg-ax-blue hover:bg-ax-blue-light'}`}
           >
             {isSimulating ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Square aria-hidden className="h-4 w-4 fill-current" />
             ) : (
-              <Play className="h-3.5 w-3.5 fill-current" />
+              <Play aria-hidden className="h-3.5 w-3.5 fill-current" />
             )}
             {isSimulating
-              ? messages.app.running
+              ? messages.app.stopSimulation
               : messages.app.runSimulation}
           </button>
         </div>

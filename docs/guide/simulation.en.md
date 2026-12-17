@@ -13,7 +13,7 @@ the right and ngspice's log in the console at the bottom.
    returns it.
 4. The browser draws the waveforms and prints the log in the console.
 
-While a simulation runs you can keep working, for example sync the layout.
+Click **Stop simulation** to cancel a running simulation. Layout sync is available once the simulation finishes or stops.
 
 ## Reading the waveforms
 

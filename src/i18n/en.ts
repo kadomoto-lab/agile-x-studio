@@ -7,12 +7,13 @@ const en: Messages = {
 
   app: {
     runSimulation: 'Run simulation',
-    running: 'Running…',
+    stopSimulation: 'Stop simulation',
     waveform: 'Waveform',
     waveformPts: (points, signals) =>
       `${signals} signals · ${points.toLocaleString('en-US')} points`,
     console: 'Console',
     logSimStart: '> Starting simulation…',
+    logSimCancelled: '> Simulation stopped',
     logSimComplete: (traces, points, dataType) =>
       `> Done: ${traces} traces, ${points} points (${dataType})`,
     logEngineLoading: '> Checking the server-side simulator…',
