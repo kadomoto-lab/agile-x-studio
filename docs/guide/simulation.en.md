@@ -21,13 +21,17 @@ Click **Stop simulation** to cancel a running simulation. Layout sync is availab
 
 - Each signal has its own plot. All plots share the horizontal axis.
 - The signal list includes recorded voltages and currents measured with **Current probe**. Each new result shows measured currents and voltages whose labels have **Show waveform by default** enabled. The buttons toggle individual signals.
+- Use **Show hidden waveforms** to list signals that are switched off. Drag the buttons for visible signals, or focus one and press Shift+Left/Right, to reorder the plots.
 - Drag horizontally over a plot to zoom into that range; double-click to zoom back out.
+- Drag the bottom edge of a plot up or down to resize that plot. Double-click the edge to restore its automatic height.
+- For a descending `.dc` sweep of a single variable, the plot's horizontal axis is ascending and the CSV follows the sweep order.
 - Constant signals appear as horizontal lines. A single `.op` result appears as a value.
-- `.ac` results show the magnitude of the complex values.
+- `.ac` plots show phase (°) below magnitude. By default, magnitude is in dB and the frequency axis is logarithmic. The controls next to **Download CSV** switch between magnitude (V or A) and dB, between linear and logarithmic frequency, and toggle phase for all signals. The dB reference is 1 V for voltage (dBV) and 1 A for current.
+- **Reset view** restores the default signal selection, plot order, zoom, plot heights, and AC display settings.
 
 ## Download CSV
 
-Click **Download CSV** in the waveform header to save the results as `waveform.csv`. The export includes all signals and data points returned by the server, regardless of visibility or zoom. Column names include units. AC results preserve the real (`.real`) and imaginary (`.imag`) components in separate columns.
+Click **Download CSV** in the waveform header to save the horizontal axis and the signals currently shown as `waveform.csv`. The export includes every point returned by the server, regardless of zoom. Column names include units. AC results preserve the real (`.real`) and imaginary (`.imag`) components in separate columns.
 
 ## Points and time limit
 

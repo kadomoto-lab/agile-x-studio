@@ -116,6 +116,28 @@ test('all samples preserve their generated netlists after saving and restoring',
   }
 })
 
+test('sample waveform defaults survive netlist generation and saving the schematic', () => {
+  const expected = {
+    ring31: ['n33', 'n34', 'n4', 'n62'],
+    inv2Pulse: ['n1', 'n2', 'n3'],
+    adder4: ['a0', 'a1', 'a2', 'a3', 'b0', 'b1', 'b2', 'b3', 'cin', 'cout', 's0', 's1', 's2', 's3'],
+  }
+  for (const id of samples.SAMPLE_IDS) {
+    const source = samples.buildSampleNetlist(id)
+    const doc = samples.sampleNetlistToSchematic(id, source)
+    assert.ok(doc, id)
+    const labelled = netlist.netlistWithWaveformLabels(source, doc)
+    const regenerated = netlist.schematicToNetlist(parseSchematicFile(serializeSchematic(doc)))
+    for (const text of [labelled, regenerated]) {
+      const { labels } = netlistSignals.readNetlistSignals(text)
+      const visible = [...labels].filter(([, label]) => label.showWaveform).map(([name]) => name).sort()
+      assert.deepEqual(visible, expected[id], id)
+      if (id === 'ring31') assert.equal(labels.get('n3')?.showWaveform, false)
+      if (id === 'adder4') assert.equal(labels.get('c1')?.showWaveform, false)
+    }
+  }
+})
+
 test('netlist imports skip the SPICE title and report unsupported element lines', () => {
   const source = [
     'Rtitle first second 20k', 'V1 out 0 1.8', 'R1 out 0 1k', 'B1 extra 0 V=1',

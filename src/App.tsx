@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Play, Square, Download, FolderOpen, Plus } from 'lucide-react'
+import { Play, Square, Download, FolderOpen, Plus, RotateCcw } from 'lucide-react'
 import { DesignPane } from './components/DesignPane'
 import { WaveformViewer } from './components/WaveformViewer'
 import { Console } from './components/Console'
 import { LanguageToggle } from './components/LanguageToggle'
 import { PaneHeader } from './components/PaneHeader'
 import { initEngine, runNetlist, type RunResult } from './lib/simulation'
-import { resultToWaveform, waveformLabels, type WaveformData } from './lib/waveform'
+import { DEFAULT_AC_DISPLAY, resultToWaveform, waveformLabels, type AcDisplayOptions, type WaveformData } from './lib/waveform'
 import { downloadWaveformCsv } from './lib/waveformCsv'
 import { downloadBlob } from './lib/download'
 import { useCircuitProject } from './hooks/useCircuitProject'
@@ -20,9 +20,15 @@ import { downloadSchematic } from './schematic/saveFile'
 
 type AppStatus = 'idle' | 'loading' | 'ready' | 'error'
 type PendingCircuitSwitch = { apply: () => void; netlistEdited: boolean }
-type SimulationView = { data: RunResult['data']; plot: WaveformData }
+type SimulationView = { data: RunResult['data']; plot: WaveformData; visibleSeries: ReadonlySet<number> }
 
 const MIN_RUNNING_DISPLAY_MS = 400
+const EMPTY_VISIBLE_SERIES: ReadonlySet<number> = new Set()
+
+function initialVisibleSeries(plot: WaveformData): ReadonlySet<number> {
+  return new Set(plot.traces.filter((trace) => trace.initiallyVisible).map((trace) => trace.sourceIndex))
+}
+
 function waitForUiPaint(): Promise<void> {
   return new Promise((resolve) => {
     requestAnimationFrame(() => {
@@ -52,13 +58,47 @@ function sampleLabel(id: SampleId): string {
   }
 }
 
+const AC_BUTTON_CLASS = 'h-7 whitespace-nowrap px-2 text-xs font-medium text-muted transition-colors hover:bg-surface-inset aria-pressed:bg-accent/10 aria-pressed:text-accent-ink disabled:opacity-45'
+
+function AcDisplayControls({ options, canUseLogFrequency, onChange }: {
+  options: AcDisplayOptions
+  canUseLogFrequency: boolean
+  onChange: (options: AcDisplayOptions) => void
+}) {
+  const { amplitude, frequency, phase } = options
+  const logFrequency = canUseLogFrequency && frequency === 'log'
+  const labels = messages.waveform
+
+  return (
+    <>
+      <div role="group" aria-label={labels.yAmplitude} className="flex shrink-0 overflow-hidden rounded-md border border-border">
+        <button type="button" className={AC_BUTTON_CLASS} aria-pressed={amplitude === 'magnitude'}
+          onClick={() => onChange({ ...options, amplitude: 'magnitude' })}>{labels.yAmplitude}</button>
+        <button type="button" className={`${AC_BUTTON_CLASS} border-l border-border`} aria-pressed={amplitude === 'db'}
+          onClick={() => onChange({ ...options, amplitude: 'db' })}>dB</button>
+      </div>
+      <div role="group" aria-label={labels.axisFrequency} className="flex shrink-0 overflow-hidden rounded-md border border-border">
+        <button type="button" className={AC_BUTTON_CLASS} aria-pressed={!logFrequency}
+          onClick={() => onChange({ ...options, frequency: 'linear' })}>{labels.linearFrequency}</button>
+        <button type="button" className={`${AC_BUTTON_CLASS} border-l border-border`} aria-pressed={logFrequency}
+          disabled={!canUseLogFrequency} onClick={() => onChange({ ...options, frequency: 'log' })}>{labels.logFrequency}</button>
+      </div>
+      <button type="button" className={`${AC_BUTTON_CLASS} shrink-0 rounded-md border border-border`} aria-pressed={phase}
+        onClick={() => onChange({ ...options, phase: !phase })}>{labels.phase}</button>
+    </>
+  )
+}
+
 export default function App() {
   const project = useCircuitProject(sampleLabel(DEFAULT_SAMPLE_ID))
   const { canSimulate, prepareSimulationNetlist } = project
   const locale = useLocale()
   const [simulation, setSimulation] = useState<SimulationView | null>(null)
+  const [acDisplay, setAcDisplay] = useState(DEFAULT_AC_DISPLAY)
+  const [waveformViewKey, setWaveformViewKey] = useState(0)
   const simResult = simulation?.data
   const plot = simulation?.plot
+  const visibleSeries = simulation?.visibleSeries ?? EMPTY_VISIBLE_SERIES
   // 軸ラベルはロケール切替時に付け直す。traces の同一性を保ち、ズームを維持する。
   const waveform = useMemo(
     () => plot && simResult ? { ...plot, ...waveformLabels(simResult) } : null,
@@ -144,7 +184,7 @@ export default function App() {
           data.dataType,
         ),
       )
-      setSimulation({ data, plot: wf })
+      setSimulation({ data, plot: wf, visibleSeries: initialVisibleSeries(wf) })
       setStatus('ready')
     } catch (err) {
       if (controller.signal.aborted) return
@@ -316,10 +356,27 @@ export default function App() {
     appendLog(messages.app.logSampleLoaded(label))
   }
 
+  const toggleWaveformTrace = (sourceIndex: number) => {
+    setSimulation((previous) => {
+      if (!previous) return previous
+      const next = new Set(previous.visibleSeries)
+      if (next.has(sourceIndex)) next.delete(sourceIndex)
+      else next.add(sourceIndex)
+      return { ...previous, visibleSeries: next }
+    })
+  }
+
+  const resetWaveformView = () => {
+    setSimulation((previous) => previous && { ...previous, visibleSeries: initialVisibleSeries(previous.plot) })
+    setAcDisplay(DEFAULT_AC_DISPLAY)
+    setWaveformViewKey((key) => key + 1)
+  }
+
+  const canDownloadWaveform = visibleSeries.size > 0 && !isSimulating
   const downloadWaveform = () => {
-    if (!simResult || isSimulating) return
+    if (!simulation || !canDownloadWaveform) return
     try {
-      downloadWaveformCsv(simResult)
+      downloadWaveformCsv(simulation.data, new Set([simulation.plot.axisIndex, ...visibleSeries]))
     } catch {
       appendLog(`ERROR: ${messages.waveform.downloadFailed}`)
     }
@@ -505,7 +562,7 @@ export default function App() {
           />
 
           <section className="flex min-w-0 flex-1 flex-col bg-surface">
-            <PaneHeader title={messages.app.waveform}>
+            <PaneHeader title={messages.app.waveform} wrapActions>
               {waveform && (
                 <span className="tabular-nums">
                   {messages.app.waveformPts(
@@ -514,18 +571,37 @@ export default function App() {
                   )}
                 </span>
               )}
-              <button
-                type="button"
-                onClick={downloadWaveform}
-                disabled={!simResult || isSimulating}
-                className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-accent/45 bg-surface px-2.5 text-[12px] font-semibold text-accent-ink transition-colors hover:border-accent hover:bg-accent/[0.06] disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Download className="h-3.5 w-3.5" />
-                {messages.waveform.downloadCsv}
-              </button>
+              {waveform?.ac && <AcDisplayControls options={acDisplay} canUseLogFrequency={waveform.ac.canUseLogFrequency} onChange={setAcDisplay} />}
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={resetWaveformView}
+                  disabled={!waveform || isSimulating}
+                  className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2 text-xs font-medium text-muted transition-colors hover:border-border-strong hover:bg-surface-inset disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <RotateCcw aria-hidden className="h-3.5 w-3.5" />
+                  {messages.waveform.resetView}
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadWaveform}
+                  disabled={!canDownloadWaveform}
+                  className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-accent/45 bg-surface px-2.5 text-[12px] font-semibold text-accent-ink transition-colors hover:border-accent hover:bg-accent/[0.06] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Download aria-hidden className="h-3.5 w-3.5" />
+                  {messages.waveform.downloadCsv}
+                </button>
+              </div>
             </PaneHeader>
             <div className="min-h-0 flex-1">
-              <WaveformViewer waveform={waveform} simulating={isSimulating} />
+              <WaveformViewer
+                key={waveformViewKey}
+                waveform={waveform}
+                visibleSeries={visibleSeries}
+                onToggleTrace={toggleWaveformTrace}
+                acDisplay={acDisplay}
+                simulating={isSimulating}
+              />
             </div>
           </section>
         </div>

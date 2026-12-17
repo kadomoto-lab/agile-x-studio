@@ -65,8 +65,8 @@ simulation. See [Netlist](../guide/netlist.md#ga-io) for the format.
 
 Press **Run simulation**.
 
-The adder's netlist has 81 signals, including the nodes inside the gates. Use the signal buttons to hide everything
-except `a0`–`a3`, `b0`–`b3`, `cin`, `s0`–`s3`, `c1`–`c3` and `cout`, and it becomes easy to read.
+The inputs `a0`–`a3`, `b0`–`b3` and `cin` and the outputs `s0`–`s3` and `cout` are shown by default. To watch the
+carry propagate, use **Show hidden waveforms** and turn on `c1`–`c3`.
 
 ![Waveforms of the adder's inputs and outputs](../images/en/waveform-adder.png)
 

@@ -109,6 +109,7 @@ const en: Messages = {
   },
 
   waveform: {
+    resetView: 'Reset view',
     downloadCsv: 'Download CSV',
     downloadFailed: 'Could not download the waveform CSV.',
     emptyTitle: 'Waveforms appear here',
@@ -117,8 +118,15 @@ const en: Messages = {
     axisTime: 'Time (s)',
     axisFrequency: 'Frequency (Hz)',
     yAmplitude: 'Amplitude',
+    linearFrequency: 'Linear',
+    logFrequency: 'Log',
+    phase: 'Phase',
+    resizePlot: (name) => `Resize ${name} plot`,
     yValue: 'Value',
     selectSignals: 'Select a signal to display.',
+    showHiddenSignals: (count) => `Show hidden waveforms (${count})`,
+    hideHiddenSignals: 'Hide hidden waveforms',
+    reorderSignal: 'Drag or press Shift+Left/Right to reorder',
     noSignals: 'The result contains no signals to display.',
     unconnectedSignal: (name) => `${name} is unconnected.`,
     missingSignal: (name) => `${name} is absent from the analysis result.`,

@@ -106,6 +106,7 @@ export type Messages = {
   }
 
   waveform: {
+    resetView: string
     downloadCsv: string
     downloadFailed: string
     emptyTitle: string
@@ -114,8 +115,15 @@ export type Messages = {
     axisTime: string
     axisFrequency: string
     yAmplitude: string
+    linearFrequency: string
+    logFrequency: string
+    phase: string
+    resizePlot: (name: string) => string
     yValue: string
     selectSignals: string
+    showHiddenSignals: (count: number) => string
+    hideHiddenSignals: string
+    reorderSignal: string
     noSignals: string
     unconnectedSignal: (name: string) => string
     missingSignal: (name: string) => string

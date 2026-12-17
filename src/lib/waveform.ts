@@ -3,13 +3,16 @@ import { messages } from '../i18n'
 import { spiceNameKey, spiceNetKey, type NetlistSignals } from '../schematic/netlistSignals'
 
 export type WaveformTrace = {
+  sourceIndex: number
   name: string
   color: string
   values: number[]
   initiallyVisible: boolean
+  ac?: { decibels: (number | null)[]; phase: (number | null)[] }
 }
 
 export type WaveformData = {
+  axisIndex: number
   xLabel: string
   yLabel: string
   /** 横軸の単位（時間なら s、周波数なら Hz） */
@@ -17,7 +20,16 @@ export type WaveformData = {
   x: number[]
   traces: WaveformTrace[]
   missing: { name: string; open: boolean }[]
+  ac?: { canUseLogFrequency: boolean }
 }
+
+export type AcDisplayOptions = {
+  amplitude: 'magnitude' | 'db'
+  frequency: 'linear' | 'log'
+  phase: boolean
+}
+
+export const DEFAULT_AC_DISPLAY: AcDisplayOptions = { amplitude: 'db', frequency: 'log', phase: true }
 
 /**
  * 波形の色。Agile-X のブランド色を基にし、白地で線が見えるよう明るすぎる色（ゴールドなど）は
@@ -63,6 +75,11 @@ export function formatSiValue(v: number, unit: string): string {
   if (v === 0) return unit ? `0 ${unit}` : '0'
   const [exp, prefix] = siPrefix(Math.abs(v))
   return `${Number((v / 10 ** exp).toPrecision(3))} ${prefix}${unit}`
+}
+
+export function formatLogFrequencyTicks(ticks: (number | null)[]): string[] {
+  // uPlot は表示を間引いた目盛りを null で渡す。
+  return ticks.map((tick) => tick === null ? '' : formatSiValue(tick, 'Hz'))
 }
 
 /**
@@ -132,10 +149,18 @@ export function waveformLabels(
 export function resultToWaveform(result: ResultType, signals: NetlistSignals): WaveformData {
   const axisIdx = findAxisIndex(result)
   const xUnit = axisUnit(result.variableNames[axisIdx] ?? '')
+  const isAc = result.dataType === 'complex' && xUnit === 'Hz'
   const valuesOf = (i: number) => result.dataType === 'complex'
     ? result.data[i].values.map((v) => Math.hypot(v.real, v.img))
     : result.data[i].values
-  const x = axisIdx === -1 ? [0] : result.data[axisIdx] ? valuesOf(axisIdx) : []
+  const sweep = axisIdx === -1 ? [0] : isAc
+    ? result.data[axisIdx]?.values.map((v) => v.real) ?? []
+    : result.data[axisIdx] ? valuesOf(axisIdx) : []
+  // uPlot の検索は昇順を前提とする。描画用の配列だけを反転し、CSV には元の掃引順を残す。
+  const descending = sweep[0] > sweep[sweep.length - 1] &&
+    sweep.every((value, i) => i === 0 || value <= sweep[i - 1])
+  const inPlotOrder = <T>(values: T[]): T[] => descending ? values.slice().reverse() : values
+  const x = inPlotOrder(sweep)
   const traces: WaveformTrace[] = []
   const foundLabels = new Set<string>()
   const foundProbes = new Set<string>()
@@ -154,11 +179,20 @@ export function resultToWaveform(result: ResultType, signals: NetlistSignals): W
     if (label) foundLabels.add(net)
     if (source && probe) foundProbes.add(source)
     const name = probe ? 'I(' + probe + ')' : label ? 'v(' + label.name + ')' : series.name
+    const values = valuesOf(i)
+    const ac = isAc ? {
+      decibels: inPlotOrder(values.map((v) => v > 0 ? 20 * Math.log10(v) : null)),
+      phase: inPlotOrder(result.data[i].values.map(({ real, img }, j) =>
+        values[j] > 0 ? Math.atan2(img, real) * 180 / Math.PI : null,
+      )),
+    } : undefined
     traces.push({
+      sourceIndex: i,
       name,
       color: TRACE_COLORS[traces.length % TRACE_COLORS.length],
-      values: valuesOf(i),
+      values: inPlotOrder(values),
       initiallyVisible: !!(label?.showWaveform || probe),
+      ac,
     })
   }
 
@@ -168,5 +202,6 @@ export function resultToWaveform(result: ResultType, signals: NetlistSignals): W
   for (const [source, ref] of signals.probes) {
     if (!foundProbes.has(source)) missing.push({ name: 'I(' + ref + ')', open: false })
   }
-  return { ...waveformLabels(result), xUnit, x, traces, missing }
+  const ac = isAc ? { canUseLogFrequency: x.length > 0 && x.every((f) => Number.isFinite(f) && f > 0) } : undefined
+  return { ...waveformLabels(result), axisIndex: axisIdx, xUnit, x, traces, missing, ac }
 }

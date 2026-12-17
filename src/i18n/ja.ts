@@ -109,6 +109,7 @@ const ja: Messages = {
   },
 
   waveform: {
+    resetView: '初期表示に戻す',
     downloadCsv: 'CSVダウンロード',
     downloadFailed: '波形のCSVをダウンロードできませんでした。',
     emptyTitle: '波形はここに表示されます',
@@ -117,8 +118,15 @@ const ja: Messages = {
     axisTime: '時間 (s)',
     axisFrequency: '周波数 (Hz)',
     yAmplitude: '振幅',
+    linearFrequency: '線形',
+    logFrequency: '対数',
+    phase: '位相',
+    resizePlot: (name) => `${name} のグラフの高さを変更`,
     yValue: '値',
     selectSignals: '波形を表示する信号を選んでください。',
+    showHiddenSignals: (count) => `非表示の波形を表示 (${count})`,
+    hideHiddenSignals: '非表示の波形を隠す',
+    reorderSignal: 'ドラッグまたは Shift＋←／→ で並べ替え',
     noSignals: '表示対象の信号が結果にありません。',
     unconnectedSignal: (name) => `${name} は未接続です。`,
     missingSignal: (name) => `${name} は解析結果に含まれていません。`,

@@ -1,21 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
+import { ChevronDown, GripVertical, Loader2 } from 'lucide-react'
 import uPlot from 'uplot'
 import {
+  formatLogFrequencyTicks,
   formatSiTicks,
   formatSiValue,
   traceUnit,
+  type AcDisplayOptions,
   type WaveformData,
   type WaveformTrace,
 } from '../lib/waveform'
 import { messages } from '../i18n'
 
 const WAVE_SYNC_KEY = 'agilex-waveform'
+const MIN_PANEL_HEIGHT = 96
 
 type WaveformViewerProps = {
   waveform: WaveformData | null
+  visibleSeries: ReadonlySet<number>
+  onToggleTrace: (sourceIndex: number) => void
+  acDisplay: AcDisplayOptions
   simulating?: boolean
 }
+
+type XRange = { min: number; max: number }
 
 function SimulatingOverlay({ compact }: { compact?: boolean }) {
   return (
@@ -44,26 +52,35 @@ const AXIS_OPTS = {
 function TracePane({
   x,
   trace,
+  values,
+  yUnit,
+  useSi,
+  label,
   xLabel,
   xUnit,
-  xMin,
-  xMax,
+  xRange,
+  logFrequency,
+  onXRangeChange,
 }: {
   x: number[]
   trace: WaveformTrace
+  values: (number | null)[]
+  yUnit: string
+  useSi: boolean
+  label: string
   xLabel: string
   xUnit: string
-  xMin: number
-  xMax: number
+  xRange: XRange
+  logFrequency: boolean
+  onXRangeChange: (range: XRange) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const plotRef = useRef<uPlot | null>(null)
+  const readXRange = useEffectEvent(() => xRange)
 
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
-
-    plotRef.current?.destroy()
 
     const width = container.clientWidth || 400
     const height = container.clientHeight || 120
@@ -77,20 +94,20 @@ function TracePane({
           { label: trace.name, stroke: trace.color, width: 2 },
         ],
         scales: {
-          x: { time: false, min: xMin, max: xMax },
+          x: { time: false, distr: logFrequency ? 3 : 1, ...readXRange() },
         },
         axes: [
           {
             ...AXIS_OPTS,
             size: 30,
             grid: { ...AXIS_OPTS.grid, show: true },
-            values: (_u: uPlot, ticks: number[]) => formatSiTicks(ticks, xUnit),
+            values: (_u, ticks) => logFrequency ? formatLogFrequencyTicks(ticks) : formatSiTicks(ticks, xUnit),
           },
           {
             ...AXIS_OPTS,
             size: 64,
             grid: { ...AXIS_OPTS.grid, show: true },
-            values: (_u: uPlot, ticks: number[]) => formatSiTicks(ticks, traceUnit(trace.name)),
+            values: (_u: uPlot, ticks: number[]) => formatSiTicks(ticks, useSi ? yUnit : ''),
           },
         ],
         legend: { show: false },
@@ -99,11 +116,20 @@ function TracePane({
           sync: {
             key: WAVE_SYNC_KEY,
             scales: ['x', null],
+            // カーソルは uPlot で同期し、拡大範囲は全グラフに同じ値を適用する。
+            filters: { pub: (type) => type === 'mousemove' },
           },
+        },
+        hooks: {
+          setScale: [(u, key) => {
+            if (key !== 'x' || plotRef.current !== u) return
+            const { min, max } = u.scales.x
+            if (min != null && max != null) onXRangeChange({ min, max })
+          }],
         },
         padding: [6, 28, 0, 4],
       },
-      [x, trace.values],
+      [x, values],
       container,
     )
 
@@ -121,47 +147,218 @@ function TracePane({
       plot.destroy()
       plotRef.current = null
     }
-  }, [x, trace, xLabel, xUnit, xMin, xMax])
+  }, [x, trace, values, xLabel, xUnit, yUnit, useSi, logFrequency, onXRangeChange])
+
+  useEffect(() => {
+    const plot = plotRef.current
+    if (plot && (plot.scales.x.min !== xRange.min || plot.scales.x.max !== xRange.max)) {
+      plot.setScale('x', { ...xRange })
+    }
+  }, [xRange])
 
   if (x.length === 1) {
-    return <div className="px-1 py-2 font-mono text-sm">{formatSiValue(trace.values[0], traceUnit(trace.name))}</div>
+    const value = values[0]
+    const display = value == null ? (yUnit === '°' ? '—' : `−∞ ${yUnit}`)
+      : useSi ? formatSiValue(value, yUnit)
+      : `${formatSiTicks([value], '')[0]} ${yUnit}`
+    return <div className="px-1 py-2 font-mono text-sm" aria-label={label}>{display}</div>
   }
 
-  return <div ref={containerRef} className="min-h-0 flex-1" />
+  return <div ref={containerRef} className="min-h-0 flex-1" role="img" aria-label={label} />
 }
 
-export function WaveformViewer({ waveform, simulating }: WaveformViewerProps) {
-  // ロケール切替（ラベルのみ変化）では選択を保つため traces に依存させる。
-  const traces = waveform?.traces
-  const initial = (items: WaveformTrace[] | undefined) => new Set(items?.filter((t) => t.initiallyVisible).map((t) => t.name))
-  const [visible, setVisible] = useState(() => initial(traces))
-  const [prevTraces, setPrevTraces] = useState(traces)
-  if (traces !== prevTraces) {
-    setPrevTraces(traces)
-    setVisible(initial(traces))
+function WaveformPanel({ children, label, height, maxHeight, onHeightChange }: {
+  children: ReactNode
+  label: string
+  height: number
+  maxHeight: number
+  onHeightChange?: (height?: number) => void
+}) {
+  const id = useId()
+  const drag = useRef<{ pointerId: number; y: number; height: number; moved: boolean } | null>(null)
+
+  const resize = (nextHeight: number) => {
+    onHeightChange?.(Math.max(MIN_PANEL_HEIGHT, Math.min(maxHeight, Math.round(nextHeight))))
   }
 
-  const activeTraces = useMemo(() => {
-    if (!waveform) return []
-    return waveform.traces.filter((t) => visible.has(t.name))
-  }, [waveform, visible])
+  return (
+    <div id={id} className="flex shrink-0 flex-col pt-1.5" style={{ height }}>
+      {children}
+      {onHeightChange && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-label={messages.waveform.resizePlot(label)}
+          aria-controls={id}
+          aria-orientation="horizontal"
+          aria-valuemin={MIN_PANEL_HEIGHT}
+          aria-valuemax={maxHeight}
+          aria-valuenow={height}
+          className="group relative flex h-3 shrink-0 cursor-row-resize touch-none select-none items-center justify-center"
+          onPointerDown={(event) => {
+            if (!event.isPrimary || event.button !== 0) return
+            event.currentTarget.setPointerCapture(event.pointerId)
+            drag.current = { pointerId: event.pointerId, y: event.clientY, height, moved: false }
+          }}
+          onPointerMove={(event) => {
+            const start = drag.current
+            if (start?.pointerId === event.pointerId && (start.moved || event.clientY !== start.y)) {
+              start.moved = true
+              resize(start.height + event.clientY - start.y)
+            }
+          }}
+          onLostPointerCapture={() => { drag.current = null }}
+          onDoubleClick={() => onHeightChange()}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              event.preventDefault()
+              resize(height + (event.key === 'ArrowUp' ? -16 : 16))
+            }
+          }}
+        >
+          <span aria-hidden className="pointer-events-none absolute inset-x-0 h-px bg-hairline group-hover:bg-accent/50" />
+          <span aria-hidden className="pointer-events-none z-0 h-0.5 w-6 rounded-full bg-border-strong group-hover:bg-accent" />
+        </div>
+      )}
+    </div>
+  )
+}
 
-  const xRange = useMemo(() => {
+function SignalButton({ trace, active, className = '', draggable, ...props }: ComponentPropsWithoutRef<'button'> & {
+  trace: WaveformTrace
+  active: boolean
+}) {
+  return (
+    <button
+      {...props}
+      type="button"
+      draggable={draggable}
+      aria-pressed={active}
+      className={`relative flex h-6 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 font-mono text-[11.5px] ${
+        active ? 'border-border bg-surface text-foreground hover:border-border-strong'
+          : 'border-transparent text-muted hover:text-foreground'
+      } ${className}`}
+    >
+      {draggable && <GripVertical aria-hidden className="pointer-events-none -ml-1 h-3 w-3 shrink-0 text-muted" />}
+      <span
+        aria-hidden
+        className="pointer-events-none h-0.5 w-3 shrink-0 rounded-full"
+        style={active ? { backgroundColor: trace.color }
+          : { boxShadow: 'inset 0 0 0 1px var(--color-border-strong)', height: 4 }}
+      />
+      {trace.name}
+    </button>
+  )
+}
+
+function WaveformSignals({ active, hidden, onToggle, onReorder }: {
+  active: WaveformTrace[]
+  hidden: WaveformTrace[]
+  onToggle: (sourceIndex: number) => void
+  onReorder: (sourceIndex: number, targetIndex: number) => void
+}) {
+  const [showHidden, setShowHidden] = useState(false)
+  const [drag, setDrag] = useState<{ source: number; target?: number } | null>(null)
+  const hiddenId = useId()
+  const canReorder = active.length > 1
+  const dragOffset = active.findIndex((trace) => trace.sourceIndex === drag?.source)
+
+  return (
+    <div className="max-h-[40%] shrink-0 overflow-y-auto border-b border-hairline px-3 py-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {active.map((trace, offset) => {
+          const { sourceIndex } = trace
+          const dropEdge = drag?.target !== sourceIndex || dragOffset < 0 ? '' : dragOffset < offset
+            ? 'after:-right-1 after:absolute after:inset-y-0 after:w-0.5 after:bg-accent'
+            : 'before:-left-1 before:absolute before:inset-y-0 before:w-0.5 before:bg-accent'
+          return (
+            <SignalButton key={sourceIndex} trace={trace} active draggable={canReorder}
+              className={`${canReorder ? 'cursor-grab active:cursor-grabbing' : ''} ${dropEdge}`}
+              title={canReorder ? messages.waveform.reorderSignal : undefined}
+              aria-keyshortcuts={canReorder ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
+              onClick={() => onToggle(sourceIndex)}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = 'move'
+                event.dataTransfer.setData('text/plain', trace.name)
+                setDrag({ source: sourceIndex })
+              }}
+              onDragEnter={() => setDrag((current) => current && current.source !== sourceIndex
+                ? { source: current.source, target: sourceIndex } : current)}
+              onDragOver={(event) => {
+                if (!drag || drag.source === sourceIndex) return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+              }}
+              onDragLeave={() => setDrag((current) => current?.target === sourceIndex ? { source: current.source } : current)}
+              onDragEnd={() => setDrag(null)}
+              onDrop={(event) => {
+                if (!drag || drag.source === sourceIndex) return
+                event.preventDefault()
+                onReorder(drag.source, sourceIndex)
+                setDrag(null)
+              }}
+              onKeyDown={(event) => {
+                if (!event.shiftKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+                event.preventDefault()
+                const target = active[offset + (event.key === 'ArrowLeft' ? -1 : 1)]
+                if (target) onReorder(sourceIndex, target.sourceIndex)
+              }}
+            />
+          )
+        })}
+        {hidden.length > 0 && (
+          <button type="button" aria-expanded={showHidden} aria-controls={hiddenId} onClick={() => setShowHidden(!showHidden)}
+            className="flex h-6 items-center gap-1 whitespace-nowrap rounded-md border border-border px-2 text-xs text-muted hover:border-border-strong hover:text-foreground">
+            <ChevronDown aria-hidden className={`h-3.5 w-3.5 ${showHidden ? 'rotate-180' : ''}`} />
+            {showHidden ? messages.waveform.hideHiddenSignals : messages.waveform.showHiddenSignals(hidden.length)}
+          </button>
+        )}
+      </div>
+      <div id={hiddenId} hidden={!showHidden || hidden.length === 0}>
+        {showHidden && hidden.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5 border-t border-hairline pt-2">
+            {hidden.map((trace) => (
+              <SignalButton key={trace.sourceIndex} trace={trace} active={false} onClick={() => onToggle(trace.sourceIndex)} />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function WaveformViewer({ waveform, visibleSeries, onToggleTrace, acDisplay, simulating }: WaveformViewerProps) {
+  // 新しい解析結果が届いたときに表示順、ズーム、グラフの高さをリセットする。
+  const traces = waveform?.traces
+  const [prevTraces, setPrevTraces] = useState(traces)
+  const [orderedTraces, setOrderedTraces] = useState(() => traces ?? [])
+  const [zoom, setZoom] = useState<XRange | null>(null)
+  const [panelHeights, setPanelHeights] = useState(() => new Map<string, number>())
+  const [stackHeight, setStackHeight] = useState(0)
+  const stackRef = useRef<HTMLDivElement>(null)
+  const hasWaveform = waveform !== null
+  if (traces !== prevTraces) {
+    setPrevTraces(traces)
+    setOrderedTraces(traces ?? [])
+    setZoom(null)
+    setPanelHeights(new Map())
+  }
+
+  useEffect(() => {
+    const stack = stackRef.current
+    if (!hasWaveform || !stack) return
+    const observer = new ResizeObserver(([entry]) => setStackHeight(Math.floor(entry.contentRect.height)))
+    observer.observe(stack)
+    return () => observer.disconnect()
+  }, [hasWaveform])
+
+  const fullRange = useMemo(() => {
     if (!waveform || waveform.x.length === 0) return { min: 0, max: 1 }
     return { min: waveform.x[0], max: waveform.x[waveform.x.length - 1] }
   }, [waveform])
-
-  const toggleTrace = (name: string) => {
-    setVisible((prev) => {
-      const next = new Set(prev)
-      if (next.has(name)) {
-        next.delete(name)
-      } else {
-        next.add(name)
-      }
-      return next
-    })
-  }
+  const onXRangeChange = useCallback((range: XRange) => {
+    setZoom((prev) => (prev?.min === range.min && prev?.max === range.max ? prev : range))
+  }, [])
 
   if (!waveform) {
     if (simulating) {
@@ -205,38 +402,44 @@ export function WaveformViewer({ waveform, simulating }: WaveformViewerProps) {
     )
   }
 
+  const activeTraces = orderedTraces.filter((trace) => visibleSeries.has(trace.sourceIndex))
+  const hiddenTraces = orderedTraces.filter((trace) => !visibleSeries.has(trace.sourceIndex))
+  const reorder = (sourceIndex: number, targetIndex: number) => {
+    setOrderedTraces((previous) => {
+      const from = previous.findIndex((trace) => trace.sourceIndex === sourceIndex)
+      const to = previous.findIndex((trace) => trace.sourceIndex === targetIndex)
+      if (from < 0 || to < 0 || from === to) return previous
+      const next = previous.slice()
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved)
+      return next
+    })
+  }
+  const panelCount = activeTraces.length + (acDisplay.phase ? activeTraces.filter((trace) => trace.ac).length : 0)
+  const defaultHeight = Math.max(MIN_PANEL_HEIGHT, Math.floor(stackHeight / Math.max(1, panelCount)))
+  const maxHeight = Math.max(defaultHeight, 1600)
+  const resizable = waveform.x.length > 1
+  const setPanelHeight = (key: string, height?: number) => {
+    setPanelHeights((previous) => {
+      if (previous.get(key) === height) return previous
+      const next = new Map(previous)
+      if (height === undefined) next.delete(key)
+      else next.set(key, height)
+      return next
+    })
+  }
+  const axis = {
+    x: waveform.x,
+    xLabel: waveform.xLabel,
+    xUnit: waveform.xUnit,
+    xRange: zoom ?? fullRange,
+    logFrequency: !!waveform.ac?.canUseLogFrequency && acDisplay.frequency === 'log',
+    onXRangeChange,
+  }
+
   return (
     <div className="relative flex h-full min-h-0 flex-col" aria-busy={simulating}>
-      <div className="flex max-h-[40%] flex-wrap gap-1.5 overflow-y-auto border-b border-hairline px-3 py-2">
-        {waveform.traces.map((trace) => {
-          const isOn = visible.has(trace.name)
-          return (
-            <button
-              key={trace.name}
-              type="button"
-              onClick={() => toggleTrace(trace.name)}
-              aria-pressed={isOn}
-              className={`flex h-6 items-center gap-1.5 rounded-md border px-2 font-mono text-[11.5px] transition-colors ${
-                isOn
-                  ? 'border-border bg-surface text-foreground hover:border-border-strong'
-                  : 'border-transparent bg-transparent text-muted-light hover:text-muted'
-              }`}
-            >
-              {/* 凡例と同じく、線の見本で色を示す（非表示は中抜き） */}
-              <span
-                aria-hidden
-                className="h-0.5 w-3 rounded-full"
-                style={
-                  isOn
-                    ? { backgroundColor: trace.color }
-                    : { boxShadow: 'inset 0 0 0 1px var(--color-border-strong)', height: 4 }
-                }
-              />
-              {trace.name}
-            </button>
-          )
-        })}
-      </div>
+      <WaveformSignals active={activeTraces} hidden={hiddenTraces} onToggle={onToggleTrace} onReorder={reorder} />
 
       {waveform.missing.length > 0 && (
         <ul className="max-h-24 shrink-0 overflow-y-auto border-b border-hairline px-3 py-1 text-xs text-muted" aria-live="polite">
@@ -246,35 +449,44 @@ export function WaveformViewer({ waveform, simulating }: WaveformViewerProps) {
         </ul>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2">
+      <div ref={stackRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2 [scrollbar-gutter:stable]">
         {activeTraces.length === 0 && (
           <p className="px-3 py-4 text-center text-xs text-muted">
             {waveform.traces.length ? messages.waveform.selectSignals : messages.waveform.noSignals}
           </p>
         )}
-        {activeTraces.map((trace) => (
-          <div
-            key={trace.name}
-            className="flex min-h-[96px] flex-1 flex-col border-b border-hairline pt-1.5 last:border-b-0"
-          >
-            <div className="flex shrink-0 items-center gap-1.5 px-1 font-mono text-[11px] font-medium text-foreground">
-              <span
-                aria-hidden
-                className="h-0.5 w-3 rounded-full"
-                style={{ backgroundColor: trace.color }}
-              />
-              {trace.name}
+        {activeTraces.map((trace) => {
+          const unit = traceUnit(trace.name)
+          const decibels = acDisplay.amplitude === 'db' ? trace.ac?.decibels : undefined
+          const yUnit = decibels ? (unit === 'A' ? 'dB re 1 A' : 'dBV') : unit
+          const phase = acDisplay.phase ? trace.ac?.phase : undefined
+          const valueLabel = `${trace.name} ${yUnit}`
+          const phaseLabel = `${trace.name} ${messages.waveform.phase} (°)`
+          const valueKey = `${trace.sourceIndex}:value`
+          const phaseKey = `${trace.sourceIndex}:phase`
+          return (
+            <div key={trace.sourceIndex} className="flex shrink-0 flex-col">
+              <WaveformPanel label={valueLabel} height={panelHeights.get(valueKey) ?? defaultHeight} maxHeight={maxHeight}
+                onHeightChange={resizable ? (height) => setPanelHeight(valueKey, height) : undefined}>
+                <div className="flex shrink-0 items-center gap-1.5 px-1 font-mono text-[11px] font-medium text-foreground">
+                  <span aria-hidden className="h-0.5 w-3 rounded-full" style={{ backgroundColor: trace.color }} />
+                  {trace.name}
+                  {trace.ac && <span className="text-muted">{yUnit}</span>}
+                </div>
+                <TracePane {...axis} trace={trace} values={decibels ?? trace.values} yUnit={yUnit}
+                  useSi={!decibels} label={valueLabel} />
+              </WaveformPanel>
+              {phase && (
+                <WaveformPanel label={phaseLabel} height={panelHeights.get(phaseKey) ?? defaultHeight} maxHeight={maxHeight}
+                  onHeightChange={resizable ? (height) => setPanelHeight(phaseKey, height) : undefined}>
+                  <div className="shrink-0 px-1 font-mono text-[11px] text-muted">{messages.waveform.phase} (°)</div>
+                  <TracePane {...axis} trace={trace} values={phase} yUnit="°" useSi={false}
+                    label={phaseLabel} />
+                </WaveformPanel>
+              )}
             </div>
-            <TracePane
-              x={waveform.x}
-              trace={trace}
-              xLabel={waveform.xLabel}
-              xUnit={waveform.xUnit}
-              xMin={xRange.min}
-              xMax={xRange.max}
-            />
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {simulating && (

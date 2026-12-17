@@ -117,7 +117,7 @@ The schematic offers `.tran`, `.ac` and `.op` presets. Choose **Direct input** t
 | You write | Waveforms | Console |
 |---|---|---|
 | `.tran 10p 50n` | over time | |
-| `.ac dec 10 1 1meg` | magnitude over frequency | |
+| `.ac dec 10 1 1meg` | magnitude and phase over frequency | |
 | `.op` | operating-point voltages and measured currents shown as values | |
 | `.tran` + `.meas` | over time | the measured values (e.g. `vmax = 9.93e-01 at= 5.00e-03`) |
 | `.control` … `.endc` | whatever the block writes with `write <name>.raw` | ngspice's output |

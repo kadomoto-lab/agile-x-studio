@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import type { SchematicDocument } from '../schematic/types'
 import { DEFAULT_SCHEMATIC, EMPTY_SCHEMATIC } from '../schematic/defaultSchematic'
-import { buildSampleNetlist, DEFAULT_NETLIST, type SampleId } from '../samples/circuits'
+import { buildSampleNetlist, DEFAULT_NETLIST, sampleNetlistToSchematic, type SampleId } from '../samples/circuits'
 import { netlistToSchematic } from '../schematic/netlistToSchematic'
 import { preserveNetlistLayout } from '../schematic/preserveNetlistLayout'
 import { assertValidSpiceAppendix, extractSpiceAppendix, hasSchematicComponents, netlistWithBulkWiring, netlistWithSpiceAppendix, netlistWithWaveformLabels, schematicToNetlist } from '../schematic/netlist'
@@ -215,7 +215,7 @@ export function useCircuitProject(initialTitle: string) {
   const loadSample = useCallback(
     (id: SampleId, title: string) => {
       const generated = buildSampleNetlist(id)
-      const imported = netlistToSchematic(generated)
+      const imported = sampleNetlistToSchematic(id, generated)
       if (imported) openCircuit({ ...imported, title }, netlistWithWaveformLabels(generated, imported))
     },
     [openCircuit],

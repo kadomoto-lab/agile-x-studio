@@ -1,6 +1,5 @@
 import type { SchematicDocument } from './types'
-import { netlistToSchematic } from './netlistToSchematic'
-import { DEFAULT_NETLIST } from '../samples/circuits'
+import { DEFAULT_NETLIST, DEFAULT_SAMPLE_ID, sampleNetlistToSchematic } from '../samples/circuits'
 
 export const EMPTY_SCHEMATIC: SchematicDocument = {
   title: '',
@@ -9,4 +8,4 @@ export const EMPTY_SCHEMATIC: SchematicDocument = {
   edges: [],
 }
 
-export const DEFAULT_SCHEMATIC = netlistToSchematic(DEFAULT_NETLIST) ?? EMPTY_SCHEMATIC
+export const DEFAULT_SCHEMATIC = sampleNetlistToSchematic(DEFAULT_SAMPLE_ID, DEFAULT_NETLIST) ?? EMPTY_SCHEMATIC
