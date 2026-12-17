@@ -22,3 +22,7 @@ export function fixedBulkPins(kind: ComponentKind): { handle: string; pin: 'VDD'
     default: return []
   }
 }
+
+export function defaultBulkNet(pin: 'VDD' | 'VSS'): 'VDD' | '0' {
+  return pin === 'VDD' ? 'VDD' : '0'
+}

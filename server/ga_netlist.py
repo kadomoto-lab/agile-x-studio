@@ -140,6 +140,56 @@ def parse_ga_instances(netlist: str) -> list[GaInstance]:
     ]
 
 
+def current_probe_layout_nets(netlist: str) -> dict[str, str]:
+    """電流測定ブロックの両端を、レイアウト上で同じネット名にする。"""
+    lines = netlist.splitlines()
+    probes = {
+        parts[1].upper()
+        for line in lines
+        if line.lstrip().startswith("*")
+        and len(parts := line.lstrip()[1:].split()) == 3
+        and parts[0].upper() == "GA_CURRENT_PROBE"
+    }
+    if not probes:
+        return {}
+
+    parent: dict[str, str] = {}
+
+    def find(net: str) -> str:
+        parent.setdefault(net, net)
+        while parent[net] != net:
+            parent[net] = parent[parent[net]]
+            net = parent[net]
+        return net
+
+    for _, tokens in _top_level_elements(lines):
+        name = tokens[0].upper()
+        if name not in probes:
+            continue
+        if not name.startswith("V") or [token.lower() for token in tokens[3:]] not in (["0"], ["dc", "0"]):
+            raise RuntimeError(f"Current probe {tokens[0]} must be a 0 V voltage source.")
+        a, b = (find(global_net_key(net)) for net in tokens[1:3])
+        if a == b:
+            raise RuntimeError(f"Both terminals of current probe {tokens[0]} are already connected.")
+        parent[b] = a
+        probes.remove(name)
+    if probes:
+        raise RuntimeError("Missing current probe voltage source: " + ", ".join(sorted(probes)))
+
+    groups: dict[str, list[str]] = {}
+    for net in parent:
+        groups.setdefault(find(net), []).append(net)
+    aliases: dict[str, str] = {}
+    for nets in groups.values():
+        has_vdd = "g:VDD" in nets
+        has_ground = "g:0" in nets or "g:VSS" in nets
+        if has_vdd and has_ground:
+            raise RuntimeError("A current probe joins VDD and GND in the layout.")
+        name = "VDD" if has_vdd else "0" if has_ground else nets[0][2:]
+        aliases.update((net, name) for net in nets)
+    return aliases
+
+
 def ga_bulk_connections(netlist: str, *, skip_title: bool = False) -> Iterator[GaBulkConnection]:
     """単体素子とベースセルのバルク端子が配線されているかを調べる。"""
     lines = netlist.splitlines()

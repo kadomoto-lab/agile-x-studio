@@ -1,9 +1,13 @@
 # Netlist
 
-In the **Netlist** tab you edit the circuit directly as a SPICE netlist, in Monaco Editor (the editor of VS Code).
+The **Netlist** tab has **View** and **Edit** modes. The schematic’s **SPICE additions** go in the `*** SPICE appendix` section before the analysis. This section appears even when empty. In View mode, you can copy the full netlist. Switch to Edit to change any line.
 
-The netlist goes to ngspice unchanged, so anything ngspice accepts works. This page covers the rules specific to
-Agile-X Studio.
+When you open or edit a netlist, the schematic places labels for nets declared with `* GA_LABEL`. A trailing `off` hides the waveform initially. Undeclared nets retain their SPICE names and are connected by wires.
+
+**Save netlist** downloads a `.cir` file with your edits included. **Open netlist** reads a text file with any extension. Supported elements appear in the schematic, and the console reports how many element lines were omitted. The simulation uses the full imported netlist.
+
+To simulate an element that has no schematic symbol, put its SPICE line in **SPICE additions**. These lines carry
+over when Studio regenerates the netlist from the schematic.
 
 ## Layout of a netlist
 
@@ -28,7 +32,15 @@ XU2 n2 n3 VDD 0 INV
 * power supplies                          <- sources for VDD symbols
 VVDD VDD 0 dc 1.8
 
-.tran 10p 500n                            <- the analysis
+* GA_LABEL n1 n1                          <- net label
+
+*** SPICE appendix
+
+*** End of SPICE appendix
+
+*** Analysis
+.tran 10p 500n
+*** End of analysis
 .end
 ```
 
@@ -71,10 +83,9 @@ A layout sync places only the lines that:
 Sources, R, C and L are used in simulation. The base cell's bulk connections are fixed to the supply rails in the
 layout. The METAL5 router connects nets named `VDD`, `VSS` or `0` to those rails.
 
-When running a simulation, Studio connects open NMOS and MOSCAP bulk terminals to `0` and open PMOS bulk terminals
-to `VDD`. For `Z__GABASECELL`, it connects an open `VDD` terminal to `VDD` and an open `VSS` terminal to `0`.
-Explicit connections are used as given. Layout sync accepts open terminals and requires wired terminals
-on the VSS side to be connected to `0` or `VSS`, and wired terminals on the VDD side to be connected to `VDD`.
+The NMOS and MOSCAP bulk terminals and the `VSS` terminal of `Z__GABASECELL` connect to ground (`0` or `VSS`). The PMOS bulk terminal
+and the `VDD` terminal of `Z__GABASECELL` connect to `VDD`. Netlist generation automatically connects open terminals to the appropriate
+rail (`0` for ground). Connecting a terminal to another net causes a layout sync error.
 
 Layout sync matches ASCII letters in net names case-insensitively, including net names in `GA_IO` bindings.
 
@@ -101,13 +112,13 @@ Example: bring `a0` in through input pad 0 and `cout` out through output pad 4:
 
 ## Analysis commands
 
-The schematic offers `.tran`, `.ac` and `.op`. In the Netlist tab you can use anything else ngspice supports.
+The schematic offers `.tran`, `.ac` and `.op` presets. Choose **Direct input** to enter analysis commands such as `.dc` across multiple lines. When you open a netlist, the editor selects a matching preset if it can represent the whole analysis. Otherwise, it puts the commands in **Direct input**.
 
 | You write | Waveforms | Console |
 |---|---|---|
 | `.tran 10p 50n` | over time | |
 | `.ac dec 10 1 1meg` | magnitude over frequency | |
-| `.op` | none (a single point) | |
+| `.op` | operating-point voltages and measured currents shown as values | |
 | `.tran` + `.meas` | over time | the measured values (e.g. `vmax = 9.93e-01 at= 5.00e-03`) |
 | `.control` … `.endc` | whatever the block writes with `write <name>.raw` | ngspice's output |
 

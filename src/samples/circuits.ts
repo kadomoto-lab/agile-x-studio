@@ -1,3 +1,4 @@
+import { analysisSection } from '../schematic/netlist'
 import { SPICE_PREAMBLE } from '../schematic/spice/gabasecell'
 
 export type SampleId = 'ring31' | 'inv2Pulse' | 'adder4'
@@ -29,7 +30,7 @@ function buildRingOscillatorBody(stages: number): string {
     '* power supplies',
     'VVDD VDD 0 dc 1.8',
     '',
-    '.tran 10p 50n uic',
+    ...analysisSection({ type: 'tran', params: '10p 50n uic' }),
     '.end',
     '',
   )
@@ -47,7 +48,7 @@ function buildInv2PulseBody(): string {
     '* power supplies',
     'VVDD VDD 0 dc 1.8',
     '',
-    '.tran 10p 500n',
+    ...analysisSection({ type: 'tran', params: '10p 500n' }),
     '.end',
     '',
   ].join('\n')
@@ -141,7 +142,7 @@ function buildAdder4Body(): string {
     '* power supplies',
     'VVDD VDD 0 dc 1.8',
     '',
-    `.tran 20p ${steps * ADDER_STEP_NS}n`,
+    ...analysisSection({ type: 'tran', params: `20p ${steps * ADDER_STEP_NS}n` }),
     '.end',
     '',
   )

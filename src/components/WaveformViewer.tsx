@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react'
 import uPlot from 'uplot'
 import {
   formatSiTicks,
+  formatSiValue,
   traceUnit,
   type WaveformData,
   type WaveformTrace,
@@ -122,22 +123,22 @@ function TracePane({
     }
   }, [x, trace, xLabel, xUnit, xMin, xMax])
 
+  if (x.length === 1) {
+    return <div className="px-1 py-2 font-mono text-sm">{formatSiValue(trace.values[0], traceUnit(trace.name))}</div>
+  }
+
   return <div ref={containerRef} className="min-h-0 flex-1" />
 }
 
 export function WaveformViewer({ waveform, simulating }: WaveformViewerProps) {
-  const [visible, setVisible] = useState<Set<string>>(new Set())
-
   // ロケール切替（ラベルのみ変化）では選択を保つため traces に依存させる。
-  // 新しい結果が来たら全トレースを表示状態に戻す（effect 内 setState による
-  // 余分な再描画を避け、レンダー中に前回値と比較して更新する）。
   const traces = waveform?.traces
+  const initial = (items: WaveformTrace[] | undefined) => new Set(items?.filter((t) => t.initiallyVisible).map((t) => t.name))
+  const [visible, setVisible] = useState(() => initial(traces))
   const [prevTraces, setPrevTraces] = useState(traces)
   if (traces !== prevTraces) {
     setPrevTraces(traces)
-    if (traces) {
-      setVisible(new Set(traces.map((t) => t.name)))
-    }
+    setVisible(initial(traces))
   }
 
   const activeTraces = useMemo(() => {
@@ -154,7 +155,7 @@ export function WaveformViewer({ waveform, simulating }: WaveformViewerProps) {
     setVisible((prev) => {
       const next = new Set(prev)
       if (next.has(name)) {
-        if (next.size > 1) next.delete(name)
+        next.delete(name)
       } else {
         next.add(name)
       }
@@ -237,7 +238,20 @@ export function WaveformViewer({ waveform, simulating }: WaveformViewerProps) {
         })}
       </div>
 
+      {waveform.missing.length > 0 && (
+        <ul className="max-h-24 shrink-0 overflow-y-auto border-b border-hairline px-3 py-1 text-xs text-muted" aria-live="polite">
+          {waveform.missing.map(({ name, open }) => (
+            <li key={name}>{open ? messages.waveform.unconnectedSignal(name) : messages.waveform.missingSignal(name)}</li>
+          ))}
+        </ul>
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2">
+        {activeTraces.length === 0 && (
+          <p className="px-3 py-4 text-center text-xs text-muted">
+            {waveform.traces.length ? messages.waveform.selectSignals : messages.waveform.noSignals}
+          </p>
+        )}
         {activeTraces.map((trace) => (
           <div
             key={trace.name}

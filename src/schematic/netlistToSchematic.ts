@@ -1,8 +1,4 @@
-import type {
-  AnalysisType,
-  CircuitNode,
-  SchematicDocument,
-} from './types'
+import type { CircuitNode, SchematicDocument } from './types'
 import { getLibraryItem } from './library'
 import {
   layoutSchematic,
@@ -11,8 +7,9 @@ import {
   type SupplyInfo,
 } from './autoLayout'
 import { nextManualNetName } from './netNames'
-import { DESCRIPTION_COMMENT } from './netlist'
-import { fixedBulkPins, isParallelCount, supportsParallel } from './parallel'
+import { ANALYSIS_CARD, DESCRIPTION_COMMENT, extractSpiceAppendix, findAnalysisSection } from './netlist'
+import { readNetlistSignals, spiceNameKey, spiceNetKey, waveformLabelKey } from './netlistSignals'
+import { defaultBulkNet, fixedBulkPins, isParallelCount, supportsParallel } from './parallel'
 import { GA_VDD_LINK } from './spice/gabasecell'
 
 /** トップレベル行から回路タイトルを抽出（.SUBCKT 内の X_BC 等を除外）。 */
@@ -54,23 +51,21 @@ function extractNetlistDescription(lines: string[]): string | undefined {
   return description.length ? description.join('\n') : undefined
 }
 
-/** 簡易ネットリスト → ブロック図（サンプル読込用）。配置は autoLayout.ts。 */
-export function netlistToSchematic(netlist: string): SchematicDocument | null {
-  const sourceLines = netlist.split(/\r\n|[\r\n]/)
-  const rawLines = sourceLines.map((l) => l.trim())
-  const lines = rawLines.filter(
-    (l) =>
-      l &&
-      (!l.startsWith('*') || /^\*\s*GA_IO\b/i.test(l)),
-  )
-
-  if (lines.length === 0) return null
+/** ネットリストから対応する部品を読み取り、自動配置する。 */
+export function netlistToSchematic(netlist: string, options?: {
+  skipTitle?: boolean
+  onlyDeclaredLabels?: boolean
+  onUnsupportedElement?: () => void
+}): SchematicDocument | null {
+  const appendix = extractSpiceAppendix(netlist)
+  const inputLines = (appendix?.netlist ?? netlist).split(/\r\n|[\r\n]/)
+  const section = findAnalysisSection(inputLines)
+  const sourceLines = section ? [...inputLines.slice(0, section.start), ...inputLines.slice(section.end + 1)] : inputLines
+  const rawLines = sourceLines.map((line) => line.trim())
 
   const title = extractNetlistTitle(rawLines)
-  let analysis: SchematicDocument['analysis'] = {
-    type: 'tran',
-    params: '10u 5m',
-  }
+  const signals = readNetlistSignals(sourceLines.join('\n'))
+  const analysisLines: string[] = []
 
   const parts: LayoutPart[] = []
   const bySpiceName = new Map<string, { part: LayoutPart; terminals: string }>()
@@ -84,10 +79,26 @@ export function netlistToSchematic(netlist: string): SchematicDocument | null {
     return id
   }
   let subcktDepth = 0
+  let inControl = false
+  let analysisContinuation = false
 
-  for (const line of lines) {
+  for (let index = options?.skipTitle ? 1 : 0; index < inputLines.length; index++) {
+    if (section && index === section.start) {
+      analysisLines.push(section.text)
+      index = section.end
+      analysisContinuation = true
+      continue
+    }
+    const line = inputLines[index].trim()
+    if (!line || (line.startsWith('*') && !/^\*\s*GA_IO\b/i.test(line))) continue
     const lower = line.toLowerCase()
     if (lower === '.end') break
+    if (/^\.control\b/.test(lower)) inControl = true
+    if (inControl) {
+      if (subcktDepth === 0) analysisLines.push(line)
+      if (/^\.endc\b/.test(lower)) inControl = false
+      continue
+    }
     if (lower.startsWith('.subckt')) {
       subcktDepth += 1
       continue
@@ -96,19 +107,13 @@ export function netlistToSchematic(netlist: string): SchematicDocument | null {
       subcktDepth = Math.max(0, subcktDepth - 1)
       continue
     }
-    if (line.startsWith('.tran')) {
-      analysis = { type: 'tran' satisfies AnalysisType, params: line.slice(5).trim() }
+    if (subcktDepth > 0) continue
+    analysisContinuation = ANALYSIS_CARD.test(line) || (analysisContinuation && line.startsWith('+'))
+    if (analysisContinuation) {
+      analysisLines.push(line)
       continue
     }
-    if (line.startsWith('.ac')) {
-      analysis = { type: 'ac' satisfies AnalysisType, params: line.slice(3).trim() }
-      continue
-    }
-    if (line.startsWith('.op')) {
-      analysis = { type: 'op' satisfies AnalysisType, params: '' }
-      continue
-    }
-    if (line.startsWith('.') || subcktDepth > 0) continue
+    if (line.startsWith('.') || line.startsWith('+')) continue
     if (line.replace(/\s+/g, ' ').toUpperCase() === GA_VDD_LINK) continue
 
     const gaIo = parseGaIoLine(line)
@@ -130,8 +135,12 @@ export function netlistToSchematic(netlist: string): SchematicDocument | null {
       continue
     }
 
-    const parsed = parseComponentLine(line)
-    if (!parsed) continue
+    const name = line.split(/\s/, 1)[0]
+    const parsed = parseComponentLine(line, signals.probes.get(spiceNameKey(name)))
+    if (!parsed) {
+      options?.onUnsupportedElement?.()
+      continue
+    }
 
     // VDD 電源は部品として置かず、各ピンのローカル電源記号が定義を持つ
     if (parsed.kind === 'vdd') {
@@ -161,15 +170,79 @@ export function netlistToSchematic(netlist: string): SchematicDocument | null {
       }),
     }
     parts.push(part)
-    const [name, ...terminals] = line.split(/\s+/)
+    const terminals = line.split(/\s+/).slice(1)
     bySpiceName.set(name.toUpperCase(), { part, terminals: terminals.join(' ') })
   }
 
-  if (parts.length === 0 && !supply) return null
+  const labels = options?.onlyDeclaredLabels ? signals.labels : undefined
+  if (parts.length === 0 && !supply && !labels?.size) return null
 
-  const { nodes, edges } = layoutSchematic(foldParallelParts(rawLines, parts, bySpiceName), supply)
+  const folded = foldParallelParts(rawLines, parts, bySpiceName)
+  for (const line of rawLines) {
+    const marker = /^\*\s*GA_OPEN_BULK\s+(\S+)\s+(\S+)$/i.exec(line)
+    if (!marker) continue
+    const instance = bySpiceName.get(marker[1].toUpperCase())
+    if (instance) omitOpenBulkPins(instance.part, marker[2].toUpperCase())
+  }
+  const originalNames = new Map<string, string>()
+  for (const part of folded) {
+    for (const pin of part.pins) {
+      const key = spiceNetKey(pin.net)
+      if (labels) {
+        pin.net = key === '0' || key === 'vdd' ? key.toUpperCase() : originalNames.get(key) ?? pin.net
+        originalNames.set(key, pin.net)
+        continue
+      }
+      if (key === '0' || key === 'vdd') continue
+      const label = signals.labels.get(key)
+      if (label) pin.net = label.name
+    }
+  }
+  const { nodes, edges } = layoutSchematic(folded, supply, labels)
+  if (!labels) {
+    const hiddenLabels = new Set([...signals.labels.values()]
+      .filter((label) => !label.showWaveform)
+      .map((label) => spiceNetKey(label.name)))
+    for (const node of nodes) {
+      const key = waveformLabelKey(node.data)
+      if (key && hiddenLabels.has(key)) node.data.showWaveform = false
+    }
+  }
   const description = extractNetlistDescription(sourceLines)
-  return { title, ...(description !== undefined ? { description } : {}), nodes, edges, analysis }
+  return {
+    title,
+    ...(description !== undefined ? { description } : {}),
+    ...(appendix?.appendix ? { spiceAppendix: appendix.appendix } : {}),
+    nodes,
+    edges,
+    analysis: importedAnalysis(analysisLines),
+  }
+}
+
+function importedAnalysis(lines: string[]): SchematicDocument['analysis'] {
+  if (!lines.length) return { type: 'tran', params: '10u 5m' }
+  if (lines.length === 1) {
+    const command = lines[0].trim()
+    if (!command.includes('\n')) {
+      const directive = ANALYSIS_CARD.exec(command)?.[1].toLowerCase()
+      if (command.toLowerCase() === '.op') return { type: 'op', params: '' }
+      if (directive === 'tran' || directive === 'ac') {
+        return { type: directive, params: command.slice(directive.length + 1).trim() }
+      }
+    }
+  }
+  return { type: 'custom', params: lines.join('\n') }
+}
+
+/** ネットリストに補った電源レールを、回路図では未配線に戻す。 */
+function omitOpenBulkPins(part: LayoutPart, open: string, isLegacyOpen?: (net: string) => boolean) {
+  const openPins = open.split(',')
+  const terminals = fixedBulkPins(part.node.data.kind).filter(({ pin }) => openPins.includes(pin))
+  part.pins = part.pins.filter(({ handle, net }) => {
+    const terminal = terminals.find((bulk) => bulk.handle === handle)
+    if (!terminal) return true
+    return spiceNetKey(net) !== spiceNetKey(defaultBulkNet(terminal.pin)) && !isLegacyOpen?.(net)
+  })
 }
 
 function foldParallelParts(
@@ -203,13 +276,9 @@ function foldParallelParts(
 
     first.part.node.data.parallelCount = names.length
     copies.forEach((part) => folded.add(part))
-    const openPins = open.split(',')
-    const handles = fixedBulkPins(first.part.node.data.kind)
-      .filter(({ pin }) => openPins.includes(pin))
-      .map(({ handle }) => handle)
-    first.part.pins = first.part.pins.filter(({ handle, net }) => {
+    omitOpenBulkPins(first.part, open, (net) => {
       const key = net.toUpperCase()
-      return !handles.includes(handle) || ['0', 'VDD', 'VSS'].includes(key) || (netUses.get(key) ?? 0) > names.length
+      return !['0', 'VDD', 'VSS'].includes(key) && (netUses.get(key) ?? 0) <= names.length
     })
   }
   return parts.filter((part) => !folded.has(part))
@@ -240,7 +309,7 @@ function parseGaIoLine(line: string): {
   }
 }
 
-function parseComponentLine(line: string): {
+function parseComponentLine(line: string, probeRef?: string): {
   kind: CircuitNode['data']['kind']
   ref: string
   value: string
@@ -259,7 +328,7 @@ function parseComponentLine(line: string): {
   if (prefix === 'X') {
     const subckt = parts[parts.length - 1]
     const nets = parts.slice(1, -1)
-    const kind = subcktToKind(subckt)
+    const kind = subcktToKind(subckt.toUpperCase())
     if (!kind) return null
     const lib = getLibraryItem(kind)
     return {
@@ -303,6 +372,9 @@ function parseComponentLine(line: string): {
     const nb = parts[2]
     const rest = parts.slice(3).join(' ')
     const lower = rest.toLowerCase()
+    if (probeRef && /^(?:dc )?0$/.test(lower)) {
+      return { kind: 'current_probe', ref: probeRef, value: '', nets: [na, nb], pinHandles: ['a', 'b'] }
+    }
     if (nb === '0' && na === 'VDD' && lower.startsWith('dc')) {
       const volts = parts[3] === 'dc' ? parts[4] ?? '1.8' : parts[3]
       return {
@@ -385,7 +457,9 @@ export function createNodeFromLibrary(
       netName:
         kind === 'net_label'
           ? nextManualNetName(
-              existingNodes.map((n) => n.data.netName ?? n.data.value),
+              existingNodes.flatMap(({ data }) => [
+                data.netName ?? data.value, ...Object.values(data.importedNetNames ?? {}).map(spiceNetKey),
+              ]),
             )
           : undefined,
       padIndex:

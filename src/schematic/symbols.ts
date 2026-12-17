@@ -1,5 +1,5 @@
 import { Position } from '@xyflow/react'
-import type { CircuitNodeData, ComponentKind } from './types'
+import type { CircuitNodeData, ComponentKind, SymbolRotation } from './types'
 
 /**
  * 回路図シンボルの幾何（ノード左上原点、px）。
@@ -139,6 +139,7 @@ const FIXED: Partial<Record<ComponentKind, SymbolGeom>> = {
   voltage_pulse: SOURCE,
   voltage_ac: SOURCE,
   current_dc: SOURCE,
+  current_probe: TWO_TERMINAL,
   inv: INV,
   nand2: GATE2,
   nor2: GATE2,
@@ -180,10 +181,10 @@ function tagGeom(text: string, pinSide: 'left' | 'right', minWidth: number): Sym
   }
 }
 
-export function symbolGeom(data: CircuitNodeData): SymbolGeom {
+function baseSymbolGeom(data: CircuitNodeData): SymbolGeom {
   switch (data.kind) {
     case 'net_label':
-      return tagGeom(netLabelText(data), data.flip ? 'right' : 'left', 30)
+      return tagGeom(netLabelText(data), 'left', 30)
     case 'ga_io_in':
       return tagGeom(ioPadText(data), 'right', 60)
     case 'ga_io_out':
@@ -191,4 +192,52 @@ export function symbolGeom(data: CircuitNodeData): SymbolGeom {
     default:
       return FIXED[data.kind]!
   }
+}
+
+// SVG の matrix(a b c d e f) と同じ座標変換をピンにも使う。
+const ROTATION_MATRIX: Record<SymbolRotation, readonly [number, number, number, number]> = {
+  0: [1, 0, 0, 1],
+  90: [0, 1, -1, 0],
+  180: [-1, 0, 0, -1],
+  270: [0, -1, 1, 0],
+}
+
+export function symbolOrientation(data: CircuitNodeData) {
+  const base = baseSymbolGeom(data)
+  const [xx, xy, c, d] = ROTATION_MATRIX[data.rotation ?? 0]
+  const mirror = data.flip ? -1 : 1
+  const a = mirror * xx
+  const b = mirror * xy
+  const dx = (a < 0 ? base.width : 0) + (c < 0 ? base.height : 0)
+  const dy = (b < 0 ? base.width : 0) + (d < 0 ? base.height : 0)
+  return {
+    base,
+    matrix: [a, b, c, d, dx, dy] as const,
+    width: a === 0 ? base.height : base.width,
+    height: a === 0 ? base.width : base.height,
+  }
+}
+
+const PIN_DIRECTION: Record<Position, readonly [number, number]> = {
+  [L]: [-1, 0],
+  [R]: [1, 0],
+  [T]: [0, -1],
+  [B]: [0, 1],
+}
+
+export function symbolGeom(data: CircuitNodeData): SymbolGeom {
+  if (!data.rotation && !data.flip) return baseSymbolGeom(data)
+  const { base, width, height, matrix: [a, b, c, d, dx, dy] } = symbolOrientation(data)
+  const pins: Record<string, PinGeom> = {}
+  for (const [id, pin] of Object.entries(base.pins)) {
+    const [px, py] = PIN_DIRECTION[pin.dir]
+    const horizontal = a * px + c * py
+    const vertical = b * px + d * py
+    pins[id] = {
+      x: a * pin.x + c * pin.y + dx,
+      y: b * pin.x + d * pin.y + dy,
+      dir: horizontal < 0 ? L : horizontal > 0 ? R : vertical < 0 ? T : B,
+    }
+  }
+  return { width, height, pins }
 }

@@ -35,6 +35,7 @@ import { WireEdge } from './schematic/WireEdge'
 import { WirePreview } from './schematic/WirePreview'
 import { DanglingPinsContext, WIRE_HIT_PX, WireRoutesContext } from './schematic/wireContext'
 import { createNodeFromLibrary } from '../schematic/netlistToSchematic'
+import { waveformLabelKey } from '../schematic/netlistSignals'
 import { GRID, snapToGrid, symbolGeom } from '../schematic/symbols'
 import {
   danglingPins,
@@ -55,6 +56,7 @@ const nodeTypes: NodeTypes = {
   voltage_pulse: CircuitNodeView,
   voltage_ac: CircuitNodeView,
   current_dc: CircuitNodeView,
+  current_probe: CircuitNodeView,
   inv: CircuitNodeView,
   nand2: CircuitNodeView,
   nor2: CircuitNodeView,
@@ -317,18 +319,41 @@ function SchematicCanvas({
     [wiringFrom, screenToFlowPosition, getZoom, nodes, edges, wireRoutes, patch],
   )
 
-  const selectedNode = useMemo(
-    () => nodes.find((n) => n.id === selectedId) ?? null,
-    [nodes, selectedId],
-  )
+  const selectedNode = useMemo(() => {
+    const node = nodes.find((n) => n.id === selectedId)
+    if (!node) return null
+    const key = waveformLabelKey(node.data)
+    const hidden = key && nodes.some((n) => n.data.showWaveform === false && waveformLabelKey(n.data) === key)
+    return hidden ? { ...node, data: { ...node.data, showWaveform: false } } : node
+  }, [nodes, selectedId])
 
   const updateNode = useCallback(
     (nodeId: string, dataPatch: Partial<CircuitNode['data']>) => {
+      const currentNodes = docRef.current.nodes
+      const source = 'showWaveform' in dataPatch ? currentNodes.find((node) => node.id === nodeId) : undefined
+      const labelKey = source && waveformLabelKey(source.data)
       patch(
         {
-          nodes: docRef.current.nodes.map((n) =>
-            n.id === nodeId ? { ...n, data: { ...n.data, ...dataPatch } } : n,
-          ),
+          nodes: currentNodes.map((n) => {
+            if (n.id !== nodeId) {
+              return labelKey && waveformLabelKey(n.data) === labelKey
+                ? { ...n, data: { ...n.data, showWaveform: dataPatch.showWaveform } }
+                : n
+            }
+            const data = { ...n.data, ...dataPatch }
+            if (n.data.kind === 'net_label' && dataPatch.netName !== undefined && dataPatch.netName !== n.data.netName) {
+              delete data.importedNetNames
+            }
+            if (data.rotation === n.data.rotation) return { ...n, data }
+            const before = symbolGeom(n.data)
+            const after = symbolGeom(data)
+            // 回転の中心をグリッド上に保ち、縦横を往復しても位置がずれないようにする。
+            const position = {
+              x: n.position.x + snapToGrid(before.width / 2) - snapToGrid(after.width / 2),
+              y: n.position.y + snapToGrid(before.height / 2) - snapToGrid(after.height / 2),
+            }
+            return { ...n, data, position }
+          }),
         },
         // 入力欄への連続入力は 1 手にまとめる
         { mergeKey: `node:${nodeId}:${Object.keys(dataPatch).sort().join(',')}` },
@@ -437,9 +462,11 @@ function SchematicCanvas({
         title={document.title}
         description={document.description ?? ''}
         analysis={document.analysis}
+        spiceAppendix={document.spiceAppendix ?? ''}
         onTitleChange={(title) => patch({ title }, { mergeKey: 'title' })}
         onDescriptionChange={(description) => patch({ description: description || undefined }, { mergeKey: 'description' })}
-        onAnalysisChange={(analysis) => patch({ analysis }, { mergeKey: 'analysis' })}
+        onAnalysisChange={(analysis) => patch({ analysis }, analysis.type === document.analysis.type ? { mergeKey: 'analysis' } : {})}
+        onSpiceAppendixChange={(spiceAppendix) => patch({ spiceAppendix: spiceAppendix || undefined }, { mergeKey: 'spiceAppendix' })}
         onNodeUpdate={updateNode}
         onDeleteNode={deleteNode}
       />

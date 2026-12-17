@@ -1,17 +1,20 @@
-import { useState } from 'react'
-import type { CircuitNode, AnalysisType } from '../../schematic/types'
+import { useId, useState } from 'react'
+import { SYMBOL_ROTATIONS, type CircuitNode, type SchematicDocument } from '../../schematic/types'
 import { getLibraryItem, isDigitalKind } from '../../schematic/library'
+import { analysisCommands } from '../../schematic/netlist'
 import { isParallelCount, MAX_PARALLEL_COUNT, supportsParallel } from '../../schematic/parallel'
 import { messages } from '../../i18n'
 
 type PropertyPanelProps = {
   selectedNode: CircuitNode | null
-  analysis: { type: AnalysisType; params: string }
+  analysis: SchematicDocument['analysis']
+  spiceAppendix: string
   title: string
   description: string
   onTitleChange: (title: string) => void
   onDescriptionChange: (description: string) => void
-  onAnalysisChange: (analysis: { type: AnalysisType; params: string }) => void
+  onAnalysisChange: (analysis: SchematicDocument['analysis']) => void
+  onSpiceAppendixChange: (value: string) => void
   onNodeUpdate: (nodeId: string, patch: Partial<CircuitNode['data']>) => void
   onDeleteNode: (nodeId: string) => void
 }
@@ -19,14 +22,19 @@ type PropertyPanelProps = {
 export function PropertyPanel({
   selectedNode,
   analysis,
+  spiceAppendix,
   title,
   description,
   onTitleChange,
   onDescriptionChange,
   onAnalysisChange,
+  onSpiceAppendixChange,
   onNodeUpdate,
   onDeleteNode,
 }: PropertyPanelProps) {
+  const analysisId = useId()
+  const analysisDefaults = { tran: '10u 5m', ac: 'dec 50 10 1Meg', op: '' }
+
   return (
     <aside className="flex w-52 shrink-0 flex-col border-l border-hairline bg-surface-muted">
       <div className="border-b border-hairline px-3 pb-2 pt-2.5">
@@ -62,35 +70,63 @@ export function PropertyPanel({
         </label>
 
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-muted">
+          <label htmlFor={analysisId} className="mb-1 block text-[11px] font-medium text-muted">
             {messages.properties.analysis}
           </label>
           <select
+            id={analysisId}
             value={analysis.type}
-            onChange={(e) =>
-              onAnalysisChange({
-                ...analysis,
-                type: e.target.value as AnalysisType,
-              })
-            }
+            onChange={(e) => {
+              const type = e.target.value as SchematicDocument['analysis']['type']
+              if (type === 'custom') {
+                onAnalysisChange({ type, params: analysisCommands(analysis) })
+              } else {
+                onAnalysisChange({ type, params: analysis.type === 'custom' ? analysisDefaults[type] : analysis.params })
+              }
+            }}
             className="mb-1.5 h-8 w-full rounded-md border border-border bg-surface px-2 text-[12.5px] text-foreground outline-none transition-colors hover:border-border-strong focus:border-accent focus:ring-2 focus:ring-accent/20"
           >
             <option value="tran">{messages.properties.analysisTran}</option>
             <option value="ac">{messages.properties.analysisAc}</option>
             <option value="op">{messages.properties.analysisOp}</option>
+            <option value="custom">{messages.properties.analysisDirect}</option>
           </select>
-          {analysis.type !== 'op' && (
+          {analysis.type === 'custom' && (
+            <textarea
+              aria-label={messages.properties.analysisDirect}
+              value={analysis.params}
+              rows={3}
+              placeholder=".dc V1 0 1.8 1m"
+              spellCheck={false}
+              onChange={(e) => onAnalysisChange({ ...analysis, params: e.target.value })}
+              className="block w-full resize-y rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-[12.5px] text-foreground outline-none transition-colors hover:border-border-strong focus:border-accent focus:ring-2 focus:ring-accent/20"
+            />
+          )}
+          {(analysis.type === 'tran' || analysis.type === 'ac') && (
             <input
               type="text"
               value={analysis.params}
               onChange={(e) =>
                 onAnalysisChange({ ...analysis, params: e.target.value })
               }
-              placeholder={analysis.type === 'tran' ? '10u 5m' : 'dec 50 10 1Meg'}
+              placeholder={analysisDefaults[analysis.type]}
               className="h-8 w-full rounded-md border border-border bg-surface px-2 text-[12.5px] text-foreground outline-none transition-colors hover:border-border-strong focus:border-accent focus:ring-2 focus:ring-accent/20 font-mono"
             />
           )}
         </div>
+
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-medium text-muted">
+            {messages.properties.spiceAppendix}
+          </span>
+          <textarea
+            value={spiceAppendix}
+            rows={3}
+            spellCheck={false}
+            onChange={(e) => onSpiceAppendixChange(e.target.value)}
+            className="block w-full resize-y rounded-md border border-border bg-surface px-2 py-1.5 font-mono text-[12.5px] text-foreground outline-none transition-colors hover:border-border-strong focus:border-accent focus:ring-2 focus:ring-accent/20"
+          />
+        </label>
 
         {selectedNode ? (
           <NodeProperties
@@ -124,6 +160,28 @@ function NodeProperties({
   return (
     <div className="space-y-3 border-t border-hairline pt-4">
       <div className="text-[13px] font-semibold text-foreground">{lib.label}</div>
+
+      <div className="flex items-end gap-3">
+        <label className="min-w-0 flex-1">
+          <span className="mb-1 block text-[11px] font-medium text-muted">{messages.properties.fieldRotation}</span>
+          <select
+            value={d.rotation ?? 0}
+            onChange={(e) => onUpdate({ rotation: SYMBOL_ROTATIONS[e.currentTarget.selectedIndex] || undefined })}
+            className="h-8 w-full rounded-md border border-border bg-surface px-2 text-[12.5px] text-foreground outline-none transition-colors hover:border-border-strong focus:border-accent focus:ring-2 focus:ring-accent/20"
+          >
+            {SYMBOL_ROTATIONS.map((angle) => <option key={angle} value={angle}>{angle}°</option>)}
+          </select>
+        </label>
+        <label className="flex h-8 shrink-0 items-center gap-2 text-[12px] text-muted">
+          <input
+            type="checkbox"
+            checked={!!d.flip}
+            onChange={(e) => onUpdate({ flip: e.currentTarget.checked || undefined })}
+            className="accent-accent"
+          />
+          {messages.properties.fieldFlip}
+        </label>
+      </div>
 
       {d.kind === 'vdd' && (
         <>
@@ -164,13 +222,16 @@ function NodeProperties({
             value={d.ref}
             onChange={(v) => onUpdate({ ref: v })}
           />
-          {!isDigitalKind(d.kind) && (
+          {!isDigitalKind(d.kind) && d.kind !== 'current_probe' && (
             <Field
               label={messages.properties.fieldValue}
               value={d.value}
               mono
               onChange={(v) => onUpdate({ value: v })}
             />
+          )}
+          {d.kind === 'current_probe' && (
+            <p className="text-[11px] leading-relaxed text-muted-light">{messages.properties.currentProbeHint}</p>
           )}
           {supportsParallel(d.kind) && (
             <ParallelCountField
@@ -220,11 +281,11 @@ function NodeProperties({
           <label className="flex items-center gap-2 text-[12px] text-muted">
             <input
               type="checkbox"
-              checked={!!d.flip}
-              onChange={(e) => onUpdate({ flip: e.target.checked })}
+              checked={d.showWaveform !== false}
+              onChange={(e) => onUpdate({ showWaveform: e.currentTarget.checked ? undefined : false })}
               className="accent-accent"
             />
-            {messages.properties.fieldFlip}
+            {messages.properties.showWaveform}
           </label>
         </>
       )}

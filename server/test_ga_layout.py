@@ -360,6 +360,47 @@ XU1-2 out in 0 body NMOS
             raise AssertionError("accepted a parallel bulk wired to an incorrect rail")
 
 
+def test_current_probe_preserves_layout_connection() -> None:
+    from tempfile import TemporaryDirectory
+
+    from server.ga_netlist import current_probe_layout_nets, global_net_key
+
+    direct = """* Two directly connected gates
+XU1 in mid VDD 0 INV
+XU2 mid out VDD 0 INV
+* GA_IO OUT 0 mid
+.end
+"""
+    probe = direct.replace("XU2 mid ", "XU2 measured ").replace("* GA_IO OUT 0 mid", """VIP1 mid measured 0
+* GA_CURRENT_PROBE VIP1 IP1
+* GA_IO OUT 0 measured""")
+    assert current_probe_layout_nets(probe) == {"g:mid": "mid", "g:measured": "mid"}
+    assert current_probe_layout_nets(probe.replace("VIP1 mid measured", "VIP1 VDD measured"))[global_net_key("measured")] == "VDD"
+    assert current_probe_layout_nets(probe.replace("* GA_CURRENT_PROBE VIP1 IP1\n", "")) == {}
+
+    with TemporaryDirectory() as temp:
+        results = []
+        for index, circuit in enumerate((direct, probe)):
+            gf.clear_cache()
+            results.append(sync_ga_layout(circuit, Path(temp) / f"probe{index}.gds"))
+        assert all(result["verified"] and result["gates_placed"] == 2 for result in results)
+        assert results[0]["wire_segments"] == results[1]["wire_segments"]
+
+        probe_bulks = """* Bulk connections through current probes
+XN out in 0 measured_ground NMOS
+XP out in VDD measured_supply PMOS
+VIP1 0 measured_ground 0
+VIP2 VDD measured_supply 0
+* GA_CURRENT_PROBE VIP1 IP1
+* GA_CURRENT_PROBE VIP2 IP2
+* GA_WIRED_BULK N P
+.end
+"""
+        gf.clear_cache()
+        result = sync_ga_layout(probe_bulks, Path(temp) / "probe_bulks.gds")
+        assert result["verified"] and result["gates_placed"] == 2
+
+
 def test_spice_preamble_matches_primitives() -> None:
     """テスト用 SPICE プリアンブルの X_BC 行が primitives.json と一致すること。"""
     import re
@@ -968,6 +1009,7 @@ def main() -> None:
     test_unused_g2_routes_to_fixed_rail_with_open_bulk()
     test_simulation_connects_only_open_bulk_pins()
     test_parallel_devices_preserve_open_bulk_and_place_each_cell()
+    test_current_probe_preserves_layout_connection()
     test_spice_preamble_matches_primitives()
     test_gabasecell_ts_matches_primitives()
     test_ga_capacitance_in_both_spice_libraries()

@@ -44,12 +44,29 @@ export type Messages = {
     unsavedCircuit: string
     discardChanges: string
     netlistExcludedFromSave: string
+    netlistMode: string
+    netlistView: string
+    netlistEdit: string
+    openNetlist: string
+    saveNetlist: string
+    logNetlistLoaded: (name: string) => string
+    netlistFileInvalid: string
+    netlistImportFailed: string
+    netlistExportFailed: string
+    netlistNoSchematic: string
+    netlistPartialSchematic: (count: number) => string
+    spiceAppendixEndError: string
+    analysisEndError: string
     importSchematic: string
     importSchematicHint: string
     schematicFileInvalid: string
     schematicExportFailed: string
     schematicImportFailed: string
     wiringHint: string
+    conflictingLabels: (first: string, second: string) => string
+    invalidCurrentProbeRef: (ref: string) => string
+    openCurrentProbe: (ref: string) => string
+    shortedCurrentProbe: (ref: string) => string
   }
 
   library: {
@@ -68,14 +85,19 @@ export type Messages = {
     analysisTran: string
     analysisAc: string
     analysisOp: string
+    analysisDirect: string
+    spiceAppendix: string
     selectBlock: string
     fieldRef: string
     fieldValue: string
     fieldParallelCount: string
+    currentProbeHint: string
     fieldVoltage: string
     fieldSubckt: string
     fieldSpice: string
     fieldNetName: string
+    showWaveform: string
+    fieldRotation: string
     fieldFlip: string
     fieldPad: (direction: 'in' | 'out') => string
     voltagePolarityHint: string
@@ -92,6 +114,10 @@ export type Messages = {
     axisFrequency: string
     yAmplitude: string
     yValue: string
+    selectSignals: string
+    noSignals: string
+    unconnectedSignal: (name: string) => string
+    missingSignal: (name: string) => string
   }
 
   console: {

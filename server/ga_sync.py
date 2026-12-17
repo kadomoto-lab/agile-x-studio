@@ -25,7 +25,7 @@ from server.ga_extract import (
 )
 from server.ga_grid_router import PaintGrid
 from server.ga_io_pads import parse_io_pad_bindings, route_io_pads
-from server.ga_netlist import ga_bulk_connections, global_net_key, parse_ga_instances
+from server.ga_netlist import current_probe_layout_nets, ga_bulk_connections, global_net_key, parse_ga_instances
 from server.ga_obstacles import load_jumper_pairs, load_m5_obstacle_boxes
 from server.ga_overlay import generate_overlay_gds
 from server.ga_jumper_climb import connect_global_cross_row, ga_site_for_gate
@@ -535,7 +535,7 @@ def _route_signal_nets(
     return all_segments
 
 
-def _layout_bulk_defaults(netlist: str) -> dict[str, dict[str, str]]:
+def _layout_bulk_defaults(netlist: str, probe_nets: dict[str, str]) -> dict[str, dict[str, str]]:
     """未配線の電源端子を固定レールに補い、配線済み端子を検証する。"""
     defaults: dict[str, dict[str, str]] = {}
     for bulk in ga_bulk_connections(netlist):
@@ -543,7 +543,9 @@ def _layout_bulk_defaults(netlist: str) -> dict[str, dict[str, str]]:
         if not bulk.wired:
             defaults.setdefault(instance.ref, {})[bulk.pin] = bulk.default_net
             continue
-        if net_kind(global_net_key(bulk.net)) != bulk.pin.lower():
+        key = global_net_key(bulk.net)
+        layout_key = global_net_key(probe_nets[key]) if key in probe_nets else key
+        if net_kind(layout_key) != bulk.pin.lower():
             required = "GND (0 or VSS)" if bulk.default_net == "0" else "VDD"
             raise RuntimeError(
                 f"X{instance.ref} ({instance.subckt}) bulk pin {bulk.pin} is connected to {bulk.net!r}. "
@@ -560,12 +562,18 @@ def sync_ga_layout(
 ) -> dict:
     instances = parse_ga_instances(netlist)
     io_bindings = parse_io_pad_bindings(netlist)
-    bulk_defaults = _layout_bulk_defaults(netlist)
-    if bulk_defaults:
+    probe_nets = current_probe_layout_nets(netlist)
+    bulk_defaults = _layout_bulk_defaults(netlist, probe_nets)
+    if probe_nets or bulk_defaults:
         instances = [
-            replace(instance, nets=instance.nets | bulk_defaults.get(instance.ref, {}))
+            replace(instance, nets={
+                pin: probe_nets.get(global_net_key(net), net)
+                for pin, net in instance.nets.items()
+            } | bulk_defaults.get(instance.ref, {}))
             for instance in instances
         ]
+    if probe_nets:
+        io_bindings = [replace(binding, net=probe_nets.get(binding.net_key, binding.net)) for binding in io_bindings]
     if not instances:
         generate_overlay_gds([], overlay_path)
         return {

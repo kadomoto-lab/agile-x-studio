@@ -43,7 +43,12 @@ Wire paths are chosen automatically: they avoid other nets, and junctions get a 
 - **Net label**, **Ground** and **VDD** name the net they are connected to. Ground is `0` and VDD is `VDD`.
 - **Symbols with the same name are the same net, even without a wire between them.** All `VDD` symbols, and all net
   labels with the same name, are connected.
+- Net names are case-insensitive for ASCII letters. Sync reports an error when different labels name a directly connected net.
 - Nets without a name get automatic names: `n10`, `n11`, …
+
+## Measuring current
+
+Place a **Current probe** in series with the branch. Its arrow shows the positive direction. The reading appears in the signal list as `I(IP1)`, for example. Simulation uses a 0 V source, and the layout joins the probe’s two terminals into one net.
 
 ## Properties
 
@@ -56,9 +61,13 @@ Select a part to see its settings on the right.
 | Voltage (V) | VDD | The supply voltage |
 | Subckt / SPICE | Digital (GA) | The subcircuit name, and a preview of the line written out |
 | Net name | Net label | The name of the net |
-| Flip (pin on the right) | Net label | Put the pin on the right side |
+| Show waveform by default | Net label | Show the waveform when a simulation finishes (on by default). Labels on the same net share this setting |
+| Rotation | all parts | 0°, 90°, 180°, or 270° clockwise |
+| Mirror | all parts | Flip horizontally before applying rotation |
 | Pad (ga_in / ga_out) | Input / Output | The I/O pad number (0–12) |
 | Delete | all parts | Delete the part |
+
+Rotating or mirroring moves the symbol and its pins together. Wires follow the same terminals, and the orientation is saved in the schematic file.
 
 With nothing selected, the panel shows the circuit's settings:
 
@@ -66,7 +75,8 @@ With nothing selected, the panel shows the circuit's settings:
 |---|---|
 | File name | The name without the extension appears in the header and becomes the netlist title |
 | Description | Multiline notes saved with the schematic and written as comments below the netlist title |
-| Analysis | Transient (`.tran`), AC (`.ac`) or Operating point (`.op`), and its parameters (e.g. `10p 50n`, `dec 10 1 1meg`) |
+| Analysis | Choose Transient (`.tran`), AC (`.ac`), Operating point (`.op`), or **Direct input** to write SPICE analysis commands |
+| SPICE additions | Add a test load or a directive such as `.meas`. These lines appear in the netlist’s `SPICE appendix` section |
 
 ## Select, delete, undo
 
@@ -82,13 +92,13 @@ Consecutive edits of the same kind (such as typing in a property, one character 
 
 ## Save locally and import
 
-In the Schematic tab, click **Save locally**, enter a file name and click **Save** to download a `.json` file. The file includes component types, positions, properties, wire connections, the circuit description and analysis settings. You can save unfinished diagrams before syncing. The location follows your browser’s download settings. To choose a folder, enable the browser option to ask where to save downloads.
+In the Schematic tab, click **Save locally**, enter a file name and click **Save** to download a `.json` file. The file includes component types, positions, properties, wire connections, the circuit description, analysis settings, and **SPICE additions**. You can save unfinished diagrams before syncing. The location follows your browser’s download settings. To choose a folder, enable the browser option to ask where to save downloads.
 
 Click **Load file** and select a saved file to replace the current schematic and fit it in view. Undo (Ctrl+Z / ⌘Z) restores the previous diagram. Unsupported or damaged files display an error and leave the current diagram unchanged.
 
 If the circuit has unsaved changes, **Load file** and **Open sample circuit** show the save prompt before the picker opens. **New circuit** shows the same **Save**, **Continue without saving**, and **Cancel** options.
 
-After importing, click **Sync to Netlist & Layout** to update the netlist and layout. Saved schematic files do not include handwritten netlists, simulation results or generated GDS files.
+After importing, click **Sync to Netlist & Layout** to update the netlist and layout. Saved schematic files exclude changes made in the full netlist editor, simulation results and generated GDS files.
 
 ## Keeping the schematic and netlist in step
 
@@ -97,12 +107,12 @@ You can edit either the schematic or the netlist.
 | When you | What happens |
 |---|---|
 | edit the schematic | **modified** appears above the canvas and **unsynced** on the Netlist tab |
+| edit the schematic and press **Run simulation** | the netlist is rebuilt and used for the simulation |
 | press **Sync to Netlist & Layout** | the netlist is rebuilt from the schematic, then the layout is synced |
-| edit in the Netlist tab | the schematic is rebuilt from as much of the netlist as it can read |
+| add lines in **SPICE additions** | the netlist places these lines before the analysis in `SPICE appendix` |
+| change the netlist in **Edit** mode | the schematic updates and keeps the position, rotation and mirror setting of components with the same reference and type |
 | click **Open sample circuit** | the selected sample’s schematic and netlist open |
 | click **New circuit** | a blank schematic opens |
 
-!!! warning "Syncing rewrites the netlist"
-    **Sync to Netlist & Layout** replaces the current netlist with one generated from the schematic. Comments you wrote
-    by hand, and lines the schematic cannot represent (`.meas`, `.control`, …), are lost. When you use such lines,
-    edit in the Netlist tab and build the layout with **Sync Layout** in the Layout tab.
+!!! warning "Syncing replaces full netlist edits"
+    Generating a netlist from the schematic replaces changes entered in the full netlist editor. Put lines you want to carry over in the schematic’s **Analysis** or **SPICE additions** fields.

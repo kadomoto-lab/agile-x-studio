@@ -1,11 +1,11 @@
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { LayoutGrid, FileCode2, Save, Layers, Loader2, Download, FolderOpen } from 'lucide-react'
 import { CodeEditor } from './CodeEditor'
 import { SchematicEditor } from './SchematicEditor'
 import { GdsViewer } from './GdsViewer'
 import type { SchematicDocument } from '../schematic/types'
 import type { SchematicUndoPoint } from '../hooks/useCircuitProject'
-import { hasSchematicComponents, netlistWithBulkWiring, schematicToNetlist } from '../schematic/netlist'
+import { hasSchematicComponents, netlistWithBulkWiring, netlistWithSpiceAppendix, schematicToNetlist } from '../schematic/netlist'
 import { parseSchematicFile, SchematicFileError } from '../schematic/file'
 import { syncLayout } from '../lib/layoutApi'
 import { messages } from '../i18n'
@@ -19,14 +19,17 @@ type DesignPaneProps = {
   /** 回路図を取り込み直すたびに増える。変わると全体表示に戻す */
   schematicRevision: number
   onSchematicChange: (doc: SchematicDocument, undo?: SchematicUndoPoint) => void
-  onSchematicOpen: (openPicker: () => void) => void
+  onCircuitOpen: (openPicker: () => void) => void
   onSchematicImport: (doc: SchematicDocument, fileName: string) => void
   onSchematicSave: () => void
   onSchematicUndo: () => void
   onSchematicRedo: () => void
   netlist: string
   backendNetlist: string
+  onNetlistEditStart: () => void
   onNetlistChange: (value: string) => void
+  onNetlistImport: (text: string, fileName: string) => void
+  onNetlistSave: () => void
   schematicDirty: boolean
   layoutUnsynced: boolean
   layoutAvailable: boolean
@@ -44,14 +47,17 @@ export function DesignPane({
   schematic,
   schematicRevision,
   onSchematicChange,
-  onSchematicOpen,
+  onCircuitOpen,
   onSchematicImport,
   onSchematicSave,
   onSchematicUndo,
   onSchematicRedo,
   netlist,
   backendNetlist,
+  onNetlistEditStart,
   onNetlistChange,
+  onNetlistImport,
+  onNetlistSave,
   schematicDirty,
   layoutUnsynced,
   layoutAvailable,
@@ -66,7 +72,9 @@ export function DesignPane({
   const [saving, setSaving] = useState(false)
   const [importing, setImporting] = useState(false)
   const [fileError, setFileError] = useState<string | null>(null)
+  const [netlistFileError, setNetlistFileError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const netlistFileInput = useRef<HTMLInputElement>(null)
 
   const handleImport = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -83,6 +91,28 @@ export function DesignPane({
       setFileError(error instanceof SchematicFileError
         ? messages.design.schematicFileInvalid
         : messages.design.schematicImportFailed)
+    } finally {
+      setImporting(false)
+      onPendingChange(false)
+    }
+  }
+
+  const handleNetlistImport = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+    setImporting(true)
+    onPendingChange(true)
+    setNetlistFileError(null)
+    try {
+      const text = await file.text()
+      if (!text.trim() || text.includes('\0')) {
+        setNetlistFileError(messages.design.netlistFileInvalid)
+        return
+      }
+      onNetlistImport(text, file.name)
+    } catch {
+      setNetlistFileError(messages.design.netlistImportFailed)
     } finally {
       setImporting(false)
       onPendingChange(false)
@@ -199,7 +229,7 @@ export function DesignPane({
           <button
             type="button"
             className={SECONDARY_BTN}
-            onClick={() => onSchematicOpen(() => fileInput.current?.click())}
+            onClick={() => onCircuitOpen(() => fileInput.current?.click())}
             disabled={readOnly || saving || importing}
             title={messages.design.importSchematicHint}
           >
@@ -230,10 +260,37 @@ export function DesignPane({
           />
         )}
         {activeTab === 'netlist' && (
-          <CodeEditor
-            value={netlist}
+          <NetlistPane
+            value={netlistWithSpiceAppendix(netlist, schematic.spiceAppendix)}
+            onEditStart={onNetlistEditStart}
             onChange={onNetlistChange}
             readOnly={readOnly}
+            fileActions={(
+              <>
+                <button type="button" className={SECONDARY_BTN} onClick={onNetlistSave} disabled={importing || saving || !netlist.trim()}>
+                  <Download className="h-3.5 w-3.5" />
+                  {messages.design.saveNetlist}
+                </button>
+                <button
+                  type="button"
+                  className={SECONDARY_BTN}
+                  onClick={() => onCircuitOpen(() => netlistFileInput.current?.click())}
+                  disabled={readOnly || saving || importing}
+                >
+                  {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FolderOpen className="h-3.5 w-3.5" />}
+                  {messages.design.openNetlist}
+                </button>
+                <input
+                  ref={netlistFileInput}
+                  type="file"
+                  aria-label={messages.design.openNetlist}
+                  className="hidden"
+                  onChange={(event) => void handleNetlistImport(event)}
+                  disabled={readOnly || saving || importing}
+                />
+                {netlistFileError && <span role="alert" className="text-[11px] text-danger">{netlistFileError}</span>}
+              </>
+            )}
           />
         )}
         {activeTab === 'gds' && (layoutAvailable ? (
@@ -251,6 +308,51 @@ export function DesignPane({
 /** 二次的な操作（同期）のボタン。主ボタン（シミュレーション実行）より控えめにする */
 const SECONDARY_BTN =
   'flex h-7 items-center gap-1.5 self-center rounded-md border border-accent/45 bg-surface px-2.5 text-[12px] font-semibold text-accent-ink transition-colors hover:border-accent hover:bg-accent/[0.06] disabled:cursor-not-allowed disabled:opacity-45'
+
+function NetlistPane({ value, onEditStart, onChange, fileActions, readOnly }: {
+  value: string
+  onEditStart: () => void
+  onChange: (value: string) => void
+  fileActions: ReactNode
+  readOnly?: boolean
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const editing = draft !== null
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-1.5">
+        <div className="flex flex-wrap items-center gap-2">{fileActions}</div>
+        <div role="group" aria-label={messages.design.netlistMode} className="ml-auto flex h-7 shrink-0 items-stretch rounded-md border border-accent/45 bg-surface p-0.5">
+          {([[false, messages.design.netlistView], [true, messages.design.netlistEdit]] as const).map(([target, label]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={target === editing}
+              onClick={() => {
+                if (target === editing) return
+                if (target) onEditStart()
+                setDraft(target ? value : null)
+              }}
+              className="rounded px-2 text-xs text-muted hover:bg-surface-inset aria-pressed:bg-accent/10 aria-pressed:font-semibold aria-pressed:text-accent-ink"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="min-h-0 flex-1">
+        <CodeEditor
+          value={draft ?? value}
+          onChange={(text) => {
+            setDraft(text)
+            onChange(text)
+          }}
+          readOnly={!editing || Boolean(readOnly)}
+        />
+      </div>
+    </div>
+  )
+}
 
 /** 「未同期」「変更あり」の目印（色だけに頼らず文字でも示す） */
 function StatusMark({ label }: { label: string }) {

@@ -270,6 +270,16 @@ export const COMPONENT_LIBRARY: LibraryItem[] = [
     spicePrefix: 'IOO',
     pins: [{ id: 'pin', label: 'SIG' }],
   },
+  {
+    kind: 'current_probe',
+    label: 'Current probe',
+    shortLabel: 'IP',
+    category: 'other',
+    defaultValue: '',
+    description: 'Measure the current flowing in the direction of the arrow',
+    spicePrefix: 'IP',
+    pins: VSOURCE_PINS,
+  },
 ]
 
 export function getLibraryItem(kind: ComponentKind): LibraryItem {

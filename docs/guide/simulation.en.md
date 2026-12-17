@@ -1,12 +1,13 @@
 # Simulation
 
-**Run simulation** sends the current netlist to the API server, where ngspice computes it. The waveforms appear on the
-right and ngspice's log in the console at the bottom.
+After you edit the schematic, **Run simulation** updates the Netlist tab and runs the generated netlist. When you
+edit the netlist directly, the simulation uses that text. Layout sync is a separate action. The waveforms appear on
+the right and ngspice's log in the console at the bottom.
 
 ## What happens
 
 1. The browser sends the netlist to `POST /api/simulate`.
-2. The API server creates a temporary directory and runs `ngspice -b -o log.txt -r out.raw netlist.cir`. ngspice's
+2. The API server creates a temporary directory and normally runs `ngspice -b -o log.txt -r out.raw netlist.cir`. ngspice's
    settings file (`.spiceinit`) is not read, so the machine's configuration does not change the result.
 3. It reads the `.raw` file written, turns the last sweep (time for `.tran`, frequency for `.ac`) into JSON and
    returns it.
@@ -18,10 +19,10 @@ While a simulation runs you can keep working, for example sync the layout.
 
 ![Waveforms of the adder's inputs and outputs](../images/en/waveform-adder.png)
 
-- Each signal has its own plot; all plots share the horizontal axis.
-- The signal buttons at the top show or hide each signal. A new result shows all signals again.
+- Each signal has its own plot. All plots share the horizontal axis.
+- The signal list includes recorded voltages and currents measured with **Current probe**. Each new result shows measured currents and voltages whose labels have **Show waveform by default** enabled. The buttons toggle individual signals.
 - Drag horizontally over a plot to zoom into that range; double-click to zoom back out.
-- These signals are left out: `v(vdd)`, `v(0)`, the current of the VDD source, and signals that never change.
+- Constant signals appear as horizontal lines. A single `.op` result appears as a value.
 - `.ac` results show the magnitude of the complex values.
 
 ## Download CSV
@@ -78,7 +79,6 @@ ngspice's errors appear in the console as lines starting with `ERROR:`.
 |---|---|
 | `ERROR: unknown subckt: ...` | the preamble (subcircuit definitions) is missing, or a name is misspelled |
 | `ERROR: Simulation returned no waveform data` | no analysis command, or a `.control` block that writes no `.raw` |
-| `ERROR: No plottable signals in simulation result` | only `.op`, or every signal is constant |
 | `Cannot reach the simulation API` | the API server is not running |
 
 For other symptoms, see [Troubleshooting](../troubleshooting.md).

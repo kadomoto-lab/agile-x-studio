@@ -1,10 +1,12 @@
 import type { ResultType } from './simulation'
 import { messages } from '../i18n'
+import { spiceNameKey, spiceNetKey, type NetlistSignals } from '../schematic/netlistSignals'
 
 export type WaveformTrace = {
   name: string
   color: string
   values: number[]
+  initiallyVisible: boolean
 }
 
 export type WaveformData = {
@@ -14,6 +16,7 @@ export type WaveformData = {
   xUnit: string
   x: number[]
   traces: WaveformTrace[]
+  missing: { name: string; open: boolean }[]
 }
 
 /**
@@ -56,7 +59,7 @@ function siPrefix(maxAbs: number): [number, string] {
 }
 
 /** 1 つの値を有効数字 3 桁で SI 接頭辞つきにする（例: 4.7e-6 → "4.7 µF"） */
-function formatSiValue(v: number, unit: string): string {
+export function formatSiValue(v: number, unit: string): string {
   if (v === 0) return unit ? `0 ${unit}` : '0'
   const [exp, prefix] = siPrefix(Math.abs(v))
   return `${Number((v / 10 ** exp).toPrecision(3))} ${prefix}${unit}`
@@ -89,38 +92,13 @@ export function formatSiTicks(ticks: number[], unit: string): string[] {
   })
 }
 
-const POWER_RAIL_RE = /^v\(vdd\)$/i
-const GROUND_RAIL_RE = /^v\(0\)$/i
-
-function isFlatTrace(values: number[]): boolean {
-  if (values.length === 0) return true
-  let min = values[0]
-  let max = values[0]
-  for (const v of values) {
-    if (v < min) min = v
-    if (v > max) max = v
-  }
-  return max - min < 1e-9
-}
-
-function shouldIncludeTrace(name: string, values: number[]): boolean {
-  if (POWER_RAIL_RE.test(name) || GROUND_RAIL_RE.test(name)) return false
-  if (/^i\(v(vdd)?\)$/i.test(name)) return false
-  if (isFlatTrace(values)) return false
-  return true
-}
-
-function magnitude(real: number, img: number): number {
-  return Math.sqrt(real * real + img * img)
-}
-
 function findAxisIndex(result: ResultType): number {
   const names = result.variableNames.map((n) => n.toLowerCase())
   const timeIdx = names.indexOf('time')
   if (timeIdx >= 0) return timeIdx
   const freqIdx = names.indexOf('frequency')
   if (freqIdx >= 0) return freqIdx
-  return 0
+  return result.numPoints === 1 ? -1 : 0
 }
 
 function axisUnit(axisName: string): string {
@@ -151,50 +129,44 @@ export function waveformLabels(
   }
 }
 
-export function resultToWaveform(result: ResultType): WaveformData {
+export function resultToWaveform(result: ResultType, signals: NetlistSignals): WaveformData {
   const axisIdx = findAxisIndex(result)
-
-  if (result.dataType === 'complex') {
-    const axis = result.data[axisIdx]
-    const x =
-      axis?.values.map((v) => magnitude(v.real, v.img)) ??
-      result.data[0]?.values.map((_, i) => i) ??
-      []
-
-    const traces: WaveformTrace[] = []
-    let colorIdx = 0
-
-    for (let i = 0; i < result.data.length; i++) {
-      if (i === axisIdx) continue
-      const series = result.data[i]
-      const values = series.values.map((v) => magnitude(v.real, v.img))
-      if (!shouldIncludeTrace(series.name, values)) continue
-      traces.push({
-        name: `${series.name} |V|`,
-        color: TRACE_COLORS[colorIdx % TRACE_COLORS.length],
-        values,
-      })
-      colorIdx++
-    }
-
-    return { ...waveformLabels(result), xUnit: axisUnit(result.variableNames[axisIdx] ?? ''), x, traces }
-  }
-
-  const x = result.data[axisIdx]?.values ?? []
+  const xUnit = axisUnit(result.variableNames[axisIdx] ?? '')
+  const valuesOf = (i: number) => result.dataType === 'complex'
+    ? result.data[i].values.map((v) => Math.hypot(v.real, v.img))
+    : result.data[i].values
+  const x = axisIdx === -1 ? [0] : result.data[axisIdx] ? valuesOf(axisIdx) : []
   const traces: WaveformTrace[] = []
-  let colorIdx = 0
+  const foundLabels = new Set<string>()
+  const foundProbes = new Set<string>()
 
   for (let i = 0; i < result.data.length; i++) {
     if (i === axisIdx) continue
     const series = result.data[i]
-    if (!shouldIncludeTrace(series.name, series.values)) continue
+    if (!series.values.length) continue
+    const voltage = /^v\((.*)\)$/i.exec(series.name)
+    const current = /^i\((.*)\)$/i.exec(series.name)
+    const net = spiceNetKey(voltage?.[1] ?? series.name)
+    const source = current && spiceNameKey(current[1])
+    const label = signals.labels.get(net)
+    const probe = source && signals.probes.get(source)
+    if (!voltage && series.type.toLowerCase() !== 'voltage' && !probe) continue
+    if (label) foundLabels.add(net)
+    if (source && probe) foundProbes.add(source)
+    const name = probe ? 'I(' + probe + ')' : label ? 'v(' + label.name + ')' : series.name
     traces.push({
-      name: series.name,
-      color: TRACE_COLORS[colorIdx % TRACE_COLORS.length],
-      values: series.values,
+      name,
+      color: TRACE_COLORS[traces.length % TRACE_COLORS.length],
+      values: valuesOf(i),
+      initiallyVisible: !!(label?.showWaveform || probe),
     })
-    colorIdx++
   }
 
-  return { ...waveformLabels(result), xUnit: axisUnit(result.variableNames[axisIdx] ?? ''), x, traces }
+  const missing = [...signals.labels].flatMap(([key, label]) =>
+    foundLabels.has(key) ? [] : [{ name: 'v(' + label.name + ')', open: label.open }],
+  )
+  for (const [source, ref] of signals.probes) {
+    if (!foundProbes.has(source)) missing.push({ name: 'I(' + ref + ')', open: false })
+  }
+  return { ...waveformLabels(result), xUnit, x, traces, missing }
 }

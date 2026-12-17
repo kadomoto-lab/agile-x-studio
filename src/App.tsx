@@ -7,19 +7,22 @@ import { Console } from './components/Console'
 import { LanguageToggle } from './components/LanguageToggle'
 import { PaneHeader } from './components/PaneHeader'
 import { initEngine, runNetlist, type RunResult } from './lib/simulation'
-import { resultToWaveform, waveformLabels } from './lib/waveform'
+import { resultToWaveform, waveformLabels, type WaveformData } from './lib/waveform'
 import { downloadWaveformCsv } from './lib/waveformCsv'
+import { downloadBlob } from './lib/download'
 import { useCircuitProject } from './hooks/useCircuitProject'
 import { messages, useLocale } from './i18n'
 import { DEFAULT_SAMPLE_ID, SAMPLE_IDS, type SampleId } from './samples/circuits'
 import { schematicFilename, schematicTitle } from './schematic/file'
+import { netlistWithSpiceAppendix } from './schematic/netlist'
+import { readNetlistSignals } from './schematic/netlistSignals'
 import { downloadSchematic } from './schematic/saveFile'
 
 type AppStatus = 'idle' | 'loading' | 'ready' | 'error'
 type PendingCircuitSwitch = { apply: () => void; netlistEdited: boolean }
+type SimulationView = { data: RunResult['data']; plot: WaveformData }
 
 const MIN_RUNNING_DISPLAY_MS = 400
-
 function waitForUiPaint(): Promise<void> {
   return new Promise((resolve) => {
     requestAnimationFrame(() => {
@@ -51,21 +54,16 @@ function sampleLabel(id: SampleId): string {
 
 export default function App() {
   const project = useCircuitProject(sampleLabel(DEFAULT_SAMPLE_ID))
+  const { canSimulate, prepareSimulationNetlist } = project
   const locale = useLocale()
-  // 軸ラベルはロケール依存のため、生の結果を保持してラベルだけ切替時に付け直す
-  // （traces の同一性を保ち、波形の表示/非表示選択をリセットしない）
-  const [simResult, setSimResult] = useState<RunResult['data'] | null>(null)
-  const baseWaveform = useMemo(
-    () => (simResult ? resultToWaveform(simResult) : null),
-    [simResult],
-  )
+  const [simulation, setSimulation] = useState<SimulationView | null>(null)
+  const simResult = simulation?.data
+  const plot = simulation?.plot
+  // 軸ラベルはロケール切替時に付け直す。traces の同一性を保ち、ズームを維持する。
   const waveform = useMemo(
-    () =>
-      simResult && baseWaveform
-        ? { ...baseWaveform, ...waveformLabels(simResult) }
-        : null,
+    () => plot && simResult ? { ...plot, ...waveformLabels(simResult) } : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [simResult, baseWaveform, locale],
+    [plot, simResult, locale],
   )
   const [consoleLines, setConsoleLines] = useState<string[]>([])
   // 起動直後はサーバ側シミュレータの確認中
@@ -98,11 +96,12 @@ export default function App() {
     const startedAt = performance.now()
 
     try {
+      const netlist = prepareSimulationNetlist()
       flushSync(() => setIsSimulating(true))
       appendLog(messages.app.logSimStart)
       await waitForUiPaint()
 
-      const { data, info, errors } = await runNetlist(project.backendNetlist)
+      const { data, info, errors } = await runNetlist(netlist)
 
       if (info.trim()) {
         info
@@ -119,12 +118,7 @@ export default function App() {
         return
       }
 
-      const wf = resultToWaveform(data)
-      if (wf.traces.length === 0 || wf.x.length === 0) {
-        appendLog('ERROR: No plottable signals in simulation result')
-        setStatus('error')
-        return
-      }
+      const wf = resultToWaveform(data, readNetlistSignals(netlist))
       appendLog(
         messages.app.logSimComplete(
           wf.traces.length,
@@ -138,7 +132,7 @@ export default function App() {
         await sleep(remaining)
       }
 
-      setSimResult(data)
+      setSimulation({ data, plot: wf })
       setStatus('ready')
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -148,7 +142,7 @@ export default function App() {
       simLockRef.current = false
       setIsSimulating(false)
     }
-  }, [project.backendNetlist, appendLog])
+  }, [prepareSimulationNetlist, appendLog])
 
   useEffect(() => {
     // サーバ側シミュレータ（ngspice）の確認。`npm run dev` では Vite と API が
@@ -214,7 +208,7 @@ export default function App() {
   const isBusy = isSimulating || status === 'loading'
   // 直前の実行・初期化が失敗していても再実行できるようにする
   // （以前は status === 'error' で実行ボタンが恒久的に無効化されていた）
-  const canRun = !isBusy && !isDesignBusy && Boolean(project.backendNetlist.trim())
+  const canRun = !isBusy && !isDesignBusy && canSimulate
   const canSwitchCircuit = !isSimulating && !isDesignBusy
   const fileName = schematicFilename(project.schematic.title.trim() || messages.app.untitledCircuit)
   const title = schematicTitle(fileName)
@@ -262,9 +256,28 @@ export default function App() {
   }
 
   const clearCircuitOutput = () => {
-    setSimResult(null)
+    setSimulation(null)
     setGdsRevision(0)
     setLayoutSyncedNetlist(null)
+  }
+
+  const saveNetlist = () => {
+    const { backendNetlist, schematic } = project
+    const text = netlistWithSpiceAppendix(backendNetlist, schematic.spiceAppendix)
+    try {
+      downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), title + '.cir')
+      project.noteNetlistSaved()
+    } catch {
+      appendLog(`ERROR: ${messages.design.netlistExportFailed}`)
+    }
+  }
+
+  const openNetlist = (text: string, name: string) => {
+    const { hasSchematic, unsupported } = project.openNetlist(text, name)
+    clearCircuitOutput()
+    appendLog(messages.design.logNetlistLoaded(name))
+    if (!hasSchematic) appendLog(messages.design.netlistNoSchematic)
+    else if (unsupported > 0) appendLog(messages.design.netlistPartialSchematic(unsupported))
   }
 
   const startNewCircuit = () => {
@@ -438,14 +451,17 @@ export default function App() {
               schematic={project.schematic}
               schematicRevision={project.importRevision}
               onSchematicChange={project.onSchematicChange}
-              onSchematicOpen={requestCircuitSwitch}
+              onCircuitOpen={requestCircuitSwitch}
               onSchematicImport={project.importSchematic}
               onSchematicSave={() => openSaveDialog()}
               onSchematicUndo={project.undoSchematic}
               onSchematicRedo={project.redoSchematic}
               netlist={project.netlist}
               backendNetlist={project.backendNetlist}
+              onNetlistEditStart={project.beginNetlistEdit}
               onNetlistChange={project.onNetlistChange}
+              onNetlistImport={openNetlist}
+              onNetlistSave={saveNetlist}
               schematicDirty={project.schematicDirty}
               layoutUnsynced={layoutUnsynced}
               layoutAvailable={layoutSyncedNetlist !== null}
