@@ -51,13 +51,14 @@ when you write one by hand, copy them from a sample or from
 | `PMOS` | `D G S VDD` | one base cell |
 | `MOSCAP` | `PLUS MINUS VSS` | one base cell (`G1` at `PLUS`, `N1` and `N2` at `MINUS`) |
 
-`INV`, `NAND2` and `NOR2` are all `Z__GABASECELL` with its pins wired differently. The transistors use the LEVEL=1
+`INV`, `NAND2`, `NOR2`, `NMOS`, `PMOS` and `MOSCAP` each use one `Z__GABASECELL` with different pin connections. The transistors use the LEVEL=1
 models `NMOSMOD1` and `PMOSMOD1` (L = 0.18 µm, NMOS W = 64 µm, PMOS W = 87.68 µm).
 
 The base cell approximates capacitance with fixed 50 fF capacitors from `G1` to each of `N1`, `N2`, `P1` and `P2`,
 and from `G2` to each of `N2`, `N3`, `P2` and `P3`. Each `N` and `P` terminal has 100 fF to ground (`0`).
-`MOSCAP` uses the same NMOS-side capacitances. With `N1` and `N2` tied, they total 100 fF between `PLUS` and `MINUS`
-and 200 fF between `MINUS` and ground.
+`MOSCAP` connects `G1` to `PLUS` and ties `N1` and `N2` to `MINUS`.
+
+In both simulation and layout, the unused `G2` connects directly to `VSS` for `NMOS` and `MOSCAP` and to `VDD` for `PMOS`.
 
 ## Lines placed on the gate array
 

@@ -47,9 +47,11 @@ SPICE の決まりどおり、**1 行目はタイトル** として扱われ、�
 | `PMOS` | `D G S VDD` | ベースセル 1 個 |
 | `MOSCAP` | `PLUS MINUS VSS` | ベースセル 1 個（`G1` を `PLUS`、`N1・N2` を `MINUS` につなぐ） |
 
-`INV`・`NAND2`・`NOR2` は、どれも `Z__GABASECELL` のピンのつなぎ方を変えたものです。トランジスタは `NMOSMOD1`・`PMOSMOD1` の LEVEL=1 モデル（L = 0.18 µm、NMOS の W = 64 µm、PMOS の W = 87.68 µm）です。
+`INV`・`NAND2`・`NOR2`・`NMOS`・`PMOS`・`MOSCAP` は、いずれも `Z__GABASECELL` を1個使い、ピンのつなぎ方を変えています。トランジスタは `NMOSMOD1`・`PMOSMOD1` の LEVEL=1 モデル（L = 0.18 µm、NMOS の W = 64 µm、PMOS の W = 87.68 µm）です。
 
-ベースセルは、`G1` と `N1・N2・P1・P2` の間、`G2` と `N2・N3・P2・P3` の間にそれぞれ 50 fF、`N1〜N3・P1〜P3` から GND（`0`）にそれぞれ 100 fF の固定容量を置く簡易モデルです。`MOSCAP` は同じモデルの NMOS 側を使い、`N1・N2` を短絡するため `PLUS–MINUS` 間は 100 fF、`MINUS–GND` 間は 200 fF になります。
+ベースセルは、`G1` と `N1・N2・P1・P2` の間、`G2` と `N2・N3・P2・P3` の間にそれぞれ 50 fF、`N1〜N3・P1〜P3` から GND（`0`）にそれぞれ 100 fF の固定容量を置く簡易モデルです。`MOSCAP` では `G1` を `PLUS`、`N1・N2` を `MINUS` に配線します。
+
+シミュレーションとレイアウトの両方で、未使用の `G2` は `NMOS`・`MOSCAP` では `VSS` に、`PMOS` では `VDD` に直結します。
 
 ## ゲートアレイに置かれる行
 

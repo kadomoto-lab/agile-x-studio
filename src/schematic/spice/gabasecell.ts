@@ -1,7 +1,6 @@
 /** SPICE subcircuit names and netlist fragments for GA base-cell library.
  *
- * INV / NOR2 / NAND2 の X_BC 行は public/fab/primitives.json の
- * gates[].spiceLine と一致させる（レイアウト pinMap / metal5Ties の正本）。
+ * 各プリミティブの X_BC 行は public/fab/primitives.json の gates[].spiceLine と一致させる。
  */
 
 export const SPICE_SUBCKT_NAMES = {
@@ -14,10 +13,22 @@ export const SPICE_SUBCKT_NAMES = {
   moscap: 'MOSCAP',
 } as const
 
+export const GA_VDD_NET = 'Z__GA_VDD'
+export const GA_VDD_LINK = 'X__GA_VDD_LINK VDD Z__GA_VDD_LINK'
+
 /** Prepended once per generated netlist (models + subcircuit definitions). */
 export const SPICE_PREAMBLE = `* GA base cell library (z_gabasecell.sp)
 
 .PARAM Z__GA_GATE_CAP=50f Z__GA_DIFFUSION_CAP=100f
+
+* VDD for the unexposed PMOS bodies in NMOS and MOSCAP.
+* RREF gives the rail a DC reference in circuits without a VDD supply.
+.GLOBAL Z__GA_VDD
+.SUBCKT Z__GA_VDD_LINK SUPPLY
+VLINK Z__GA_VDD SUPPLY 0
+RREF SUPPLY 0 1e12
+.ENDS
+${GA_VDD_LINK}
 
 .SUBCKT Z__GABASECELL G1 G2 N1 N2 N3 P1 P2 P3 VDD VSS
 MP1 P3 G2 P2 VDD PMOSMOD1 L=0.18u W=87.68u M=1
@@ -52,19 +63,18 @@ X_BC A B OUT VSS OUT OUT _NOR2_PMID VDD VDD VSS Z__GABASECELL
 X_BC A B OUT _NAND2_NMID VSS OUT VDD OUT VDD VSS Z__GABASECELL
 .ENDS
 
+* Tie the unused G2 to VSS for NMOS and MOSCAP, and to VDD for PMOS.
 .SUBCKT NMOS D G S VSS
-MN1 D G S VSS NMOSMOD1 L=0.18u W=64u M=1
+X_BC G VSS D S _NC_N3 _NC_P1 _NC_P2 _NC_P3 Z__GA_VDD VSS Z__GABASECELL
 .ENDS
 
 .SUBCKT PMOS D G S VDD
-MP1 D G S VDD PMOSMOD1 L=0.18u W=87.68u M=1
+X_BC G VDD _NC_N1 _NC_N2 _NC_N3 D S _NC_P3 VDD 0 Z__GABASECELL
 .ENDS
 
+* MOSCAP uses the G1-side NMOS with N1 and N2 tied together.
 .SUBCKT MOSCAP PLUS MINUS VSS
-MN1 MINUS PLUS MINUS VSS NMOSMOD1 L=0.18u W=64u M=1
-* N1 and N2 are tied at MINUS, so both pairs of capacitances are in parallel.
-C1 PLUS MINUS {2*Z__GA_GATE_CAP}
-C2 MINUS 0 {2*Z__GA_DIFFUSION_CAP}
+X_BC PLUS VSS MINUS MINUS _NC_N3 _NC_P1 _NC_P2 _NC_P3 Z__GA_VDD VSS Z__GABASECELL
 .ENDS
 
 .model NMOSMOD1 NMOS (LEVEL=1 VTO=0.5 KP=120u LAMBDA=0.02 GAMMA=0.4 PHI=0.6)

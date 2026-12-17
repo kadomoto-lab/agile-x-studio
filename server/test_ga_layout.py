@@ -254,6 +254,43 @@ def test_layout_validates_wired_bulk_connections() -> None:
             assert result["verified"], instance
 
 
+def test_unused_g2_routes_to_fixed_rail_with_open_bulk() -> None:
+    from tempfile import TemporaryDirectory
+
+    import klayout.db as kdb
+
+    from server.fab import load_gate_array_catalog
+    from server.ga_obstacles import M5_LAYER, WIRE_WIDTH_UM
+    from server.ga_placement import _cell_lookup
+    from server.ga_terminals import VDD_TIE_Y, VSS_TIE_Y, pin_absolute_x
+
+    catalog = load_gate_array_catalog()
+    cells = _cell_lookup(catalog)
+    cases = (
+        ("NMOS", "drain gate source", VSS_TIE_Y),
+        ("PMOS", "drain gate source", VDD_TIE_Y),
+        ("MOSCAP", "plus minus", VSS_TIE_Y),
+    )
+    with TemporaryDirectory() as temp:
+        for subckt, pins, (tie_lo, tie_hi) in cases:
+            out = Path(temp) / f"{subckt}.gds"
+            gf.clear_cache()
+            result = sync_ga_layout(f"* G2 rail tie\nXU1 {pins} open_bulk {subckt}\n.end\n", out)
+            assert result["verified"] and result["gates_placed"] == 1
+            row, cols = next(iter(result["placement_rows"].items()))
+            origin = cells[int(row), cols[0]]["origin"]
+            x = pin_absolute_x(origin["x"], "G2", catalog)
+            y = origin["y"]
+            gds = kdb.Layout()
+            gds.read(str(out))
+            routed = kdb.Region(gds.top_cell().begin_shapes_rec(gds.layer(*M5_LAYER)))
+            half_width = WIRE_WIDTH_UM / 2
+            tie = kdb.DBox(x - half_width, y + tie_lo, x + half_width, y + tie_hi)
+            assert (kdb.Region(tie.to_itype(gds.dbu)) - routed).is_empty(), (
+                f"{subckt}: G2 rail tie is missing from the overlay"
+            )
+
+
 def test_simulation_connects_only_open_bulk_pins() -> None:
     from server.spice import prepare_netlist
 
@@ -354,7 +391,7 @@ def test_spice_preamble_matches_primitives() -> None:
 
 
 def test_gabasecell_ts_matches_primitives() -> None:
-    """SPICE の素子行とベースセルへの端子割り当てが primitives.json と一致すること。"""
+    """両方の SPICE 定義で、ベースセルの配線が primitives.json と一致すること。"""
     import re
 
     from server.fab import load_primitive_catalog
@@ -364,13 +401,7 @@ def test_gabasecell_ts_matches_primitives() -> None:
     match = re.search(r"SPICE_PREAMBLE = `([\s\S]*?)`", text)
     assert match is not None, "SPICE_PREAMBLE not found in gabasecell.ts"
     preamble = match.group(1)
-    subckt_blocks = dict(
-        re.findall(
-            r"\.SUBCKT\s+(\w+)\s+[^\n]+\n(.*?)\.ENDS",
-            preamble,
-            flags=re.DOTALL,
-        )
-    )
+    public_preamble = (ROOT / "public" / "spice" / "z_gabasecell.sp").read_text(encoding="utf-8")
     catalog = load_primitive_catalog()
     base_cell = catalog["baseCell"]
     base_cell_name = base_cell["name"]
@@ -379,30 +410,26 @@ def test_gabasecell_ts_matches_primitives() -> None:
     )
     assert base_ports_match is not None, f"{base_cell_name}: subcircuit not found"
     base_ports = base_ports_match.group(1).split()
+    subckt_pattern = r"\.SUBCKT\s+(\w+)\s+[^\n]+\n(.*?)\.ENDS"
+    libraries = {
+        name: dict(re.findall(subckt_pattern, source, flags=re.DOTALL))
+        for name, source in (("gabasecell.ts", preamble), ("z_gabasecell.sp", public_preamble))
+    }
     for primitive in catalog.get("primitives", []):
-        subckt = primitive.get("spiceSubckt")
-        if subckt not in subckt_blocks:
-            continue
+        subckt = primitive["spiceSubckt"]
         for gate in primitive.get("gates", []):
-            expected = gate.get("spiceLine", "").strip()
-            if not expected or "{ref}" in expected:
+            line = gate.get("spiceLine", "").strip()
+            if not line or "{ref}" in line:
                 continue
-            body = subckt_blocks[subckt]
-            assert expected in body, (
-                f"{subckt}: gabasecell.ts spiceLine mismatch\n"
-                f"  primitives: {expected}\n"
-                f"  gabasecell: {body.strip()!r}"
-            )
-            words = expected.split()
-            if words[-1] == base_cell_name:
-                spice_nets = dict(zip(base_ports, words[1:-1], strict=True))
-                expected_pin_map = {pin: spice_nets[pin] for pin in base_cell["pinOrder"]}
-                layout_pin_map = {mapping["gatePin"]: mapping["net"] for mapping in gate["pinMap"]}
-                assert layout_pin_map == expected_pin_map, (
-                    f"{subckt}: base cell pin map mismatch\n"
-                    f"  layout: {layout_pin_map}\n"
-                    f"  SPICE:  {expected_pin_map}"
-                )
+            for name, subckt_blocks in libraries.items():
+                assert line in subckt_blocks[subckt], (name, subckt, line)
+
+            words = line.split()
+            assert words[-1] == base_cell_name, (subckt, line)
+            spice_nets = dict(zip(base_ports, words[1:-1], strict=True))
+            routed_pins = {pin: spice_nets[pin] for pin in base_cell["pinOrder"] if spice_nets[pin] != f"_NC_{pin}"}
+            layout_pin_map = {mapping["gatePin"]: mapping["net"] for mapping in gate["pinMap"]}
+            assert layout_pin_map == routed_pins, (subckt, layout_pin_map, routed_pins)
 
 
 def test_ga_capacitance_in_both_spice_libraries() -> None:
@@ -416,10 +443,9 @@ def test_ga_capacitance_in_both_spice_libraries() -> None:
         ] + [
             (pin, "0", "{Z__GA_DIFFUSION_CAP}") for pin in ("N1", "N2", "N3", "P1", "P2", "P3")
         ],
-        "MOSCAP": [
-            ("PLUS", "MINUS", "{2*Z__GA_GATE_CAP}"),
-            ("MINUS", "0", "{2*Z__GA_DIFFUSION_CAP}"),
-        ],
+        "NMOS": [],
+        "PMOS": [],
+        "MOSCAP": [],
     }
     for path in ("public/spice/z_gabasecell.sp", "src/schematic/spice/gabasecell.ts"):
         text = (ROOT / path).read_text(encoding="utf-8")
@@ -939,6 +965,7 @@ def main() -> None:
     test_preamble_subckts_ignored()
     test_internal_x_bc_not_top_level_instance()
     test_layout_validates_wired_bulk_connections()
+    test_unused_g2_routes_to_fixed_rail_with_open_bulk()
     test_simulation_connects_only_open_bulk_pins()
     test_parallel_devices_preserve_open_bulk_and_place_each_cell()
     test_spice_preamble_matches_primitives()

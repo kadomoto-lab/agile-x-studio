@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from pathlib import Path
 
 from server.fab import get_base_gds_path, load_gate_array_catalog
@@ -534,15 +535,21 @@ def _route_signal_nets(
     return all_segments
 
 
-def _validate_bulk_connections(netlist: str) -> None:
+def _layout_bulk_defaults(netlist: str) -> dict[str, dict[str, str]]:
+    """未配線の電源端子を固定レールに補い、配線済み端子を検証する。"""
+    defaults: dict[str, dict[str, str]] = {}
     for bulk in ga_bulk_connections(netlist):
-        if bulk.wired and net_kind(global_net_key(bulk.net)) != bulk.pin.lower():
-            instance = bulk.instance
+        instance = bulk.instance
+        if not bulk.wired:
+            defaults.setdefault(instance.ref, {})[bulk.pin] = bulk.default_net
+            continue
+        if net_kind(global_net_key(bulk.net)) != bulk.pin.lower():
             required = "GND (0 or VSS)" if bulk.default_net == "0" else "VDD"
             raise RuntimeError(
                 f"X{instance.ref} ({instance.subckt}) bulk pin {bulk.pin} is connected to {bulk.net!r}. "
                 f"The layout requires {required}."
             )
+    return defaults
 
 
 def sync_ga_layout(
@@ -553,7 +560,12 @@ def sync_ga_layout(
 ) -> dict:
     instances = parse_ga_instances(netlist)
     io_bindings = parse_io_pad_bindings(netlist)
-    _validate_bulk_connections(netlist)
+    bulk_defaults = _layout_bulk_defaults(netlist)
+    if bulk_defaults:
+        instances = [
+            replace(instance, nets=instance.nets | bulk_defaults.get(instance.ref, {}))
+            for instance in instances
+        ]
     if not instances:
         generate_overlay_gds([], overlay_path)
         return {

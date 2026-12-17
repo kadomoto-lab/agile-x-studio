@@ -13,6 +13,7 @@ import {
 import { nextManualNetName } from './netNames'
 import { DESCRIPTION_COMMENT } from './netlist'
 import { fixedBulkPins, isParallelCount, supportsParallel } from './parallel'
+import { GA_VDD_LINK } from './spice/gabasecell'
 
 /** トップレベル行から回路タイトルを抽出（.SUBCKT 内の X_BC 等を除外）。 */
 function extractNetlistTitle(rawLines: string[]): string {
@@ -108,6 +109,7 @@ export function netlistToSchematic(netlist: string): SchematicDocument | null {
       continue
     }
     if (line.startsWith('.') || subcktDepth > 0) continue
+    if (line.replace(/\s+/g, ' ').toUpperCase() === GA_VDD_LINK) continue
 
     const gaIo = parseGaIoLine(line)
     if (gaIo) {

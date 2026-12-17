@@ -188,10 +188,11 @@
           "instance": "X_BC",
           "baseCell": "Z__GABASECELL",
           "gateIndex": 0,
-          "spiceLine": "MN1 D G S VSS NMOSMOD1 L=0.18u W=64u M=1",
+          "spiceLine": "X_BC G VSS D S _NC_N3 _NC_P1 _NC_P2 _NC_P3 Z__GA_VDD VSS Z__GABASECELL",
           "pinMap": [
             { "gatePin": "N1", "net": "D", "primitivePin": "D" },
             { "gatePin": "G1", "net": "G", "primitivePin": "G" },
+            { "gatePin": "G2", "net": "VSS", "primitivePin": "VSS" },
             { "gatePin": "N2", "net": "S", "primitivePin": "S" }
           ],
           "metal5Ties": []
@@ -215,10 +216,11 @@
           "instance": "X_BC",
           "baseCell": "Z__GABASECELL",
           "gateIndex": 0,
-          "spiceLine": "MP1 D G S VDD PMOSMOD1 L=0.18u W=87.68u M=1",
+          "spiceLine": "X_BC G VDD _NC_N1 _NC_N2 _NC_N3 D S _NC_P3 VDD 0 Z__GABASECELL",
           "pinMap": [
             { "gatePin": "P1", "net": "D", "primitivePin": "D" },
             { "gatePin": "G1", "net": "G", "primitivePin": "G" },
+            { "gatePin": "G2", "net": "VDD", "primitivePin": "VDD" },
             { "gatePin": "P2", "net": "S", "primitivePin": "S" }
           ],
           "metal5Ties": []
@@ -231,7 +233,7 @@
       "schematicKind": "moscap",
       "spiceSubckt": "MOSCAP",
       "gateCount": 1,
-      "fabricationNote": "In the GA capacitance model, the tied NMOS terminals give 100 fF between PLUS and MINUS.",
+      "fabricationNote": "Uses the G1-side NMOS of one base cell with N1 and N2 tied together.",
       "externalPins": [
         { "name": "PLUS", "direction": "inout" },
         { "name": "MINUS", "direction": "input" },
@@ -242,9 +244,10 @@
           "instance": "X_BC",
           "baseCell": "Z__GABASECELL",
           "gateIndex": 0,
-          "spiceLine": "MN1 MINUS PLUS MINUS VSS NMOSMOD1 L=0.18u W=64u M=1",
+          "spiceLine": "X_BC PLUS VSS MINUS MINUS _NC_N3 _NC_P1 _NC_P2 _NC_P3 Z__GA_VDD VSS Z__GABASECELL",
           "pinMap": [
             { "gatePin": "G1", "net": "PLUS", "primitivePin": "PLUS" },
+            { "gatePin": "G2", "net": "VSS", "primitivePin": "VSS" },
             { "gatePin": "N1", "net": "MINUS", "primitivePin": "MINUS" },
             { "gatePin": "N2", "net": "MINUS", "primitivePin": "MINUS" }
           ],
