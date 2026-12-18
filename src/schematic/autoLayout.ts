@@ -1,6 +1,8 @@
 import { Position } from '@xyflow/react'
 import type { CircuitEdge, CircuitNode, CircuitNodeData, ComponentKind } from './types'
 import { isDigitalKind } from './library'
+import { isSpiceNetToken } from './netNames'
+import { spiceNetKey, type NetlistSignals } from './netlistSignals'
 import { GRID, LABEL_CHAR_W, SOURCE_VALUE_CHARS, symbolGeom, type PinGeom } from './symbols'
 
 /**
@@ -8,11 +10,9 @@ import { GRID, LABEL_CHAR_W, SOURCE_VALUE_CHARS, symbolGeom, type PinGeom } from
  *
  * - 部品を信号の流れ順に左→右へ並べ、行幅を超えたら折り返す
  * - 同じ行で隣り合う部品が共有するネットは直接ワイヤでつなぐ
- * - それ以外のピンには、そのピンのすぐ横にネットラベルを置く
- *   （同名ラベル同士は同一ネット。netlist.ts の resolveNetNames を参照）
+ * - GA_LABEL を指定されたネットをラベルで表示し、それ以外はワイヤでつなぐ
+ * - サンプルからの取り込みでは、ネット名を見えるラベルとして残す
  * - VDD / GND (0) は各ピンにローカルな電源・グランド記号を付ける
- *
- * 長い配線を引き回さないので、配線の交差がほとんど生じない。
  */
 
 export type PinRole = 'in' | 'out' | 'io'
@@ -147,6 +147,14 @@ function attachmentData(kind: AttachKind, net: string, supply: SupplyInfo): Circ
   return { kind: 'net_label', ref: 'NET', value: net, netName: net }
 }
 
+function importedLabelData(data: CircuitNodeData, net: string, showWaveform: boolean): CircuitNodeData {
+  return {
+    ...data,
+    ...(isSpiceNetToken(net) ? { importedNetNames: { pin: net } } : {}),
+    ...(!showWaveform ? { showWaveform: false } : {}),
+  }
+}
+
 function makeAttachment(
   part: LayoutPart,
   handle: string,
@@ -220,17 +228,23 @@ function anchorY(part: LayoutPart): number {
 export function layoutSchematic(
   parts: LayoutPart[],
   supply: SupplyInfo | null,
+  labels?: NetlistSignals['labels'],
 ): { nodes: CircuitNode[]; edges: CircuitEdge[] } {
   const sup = supply ?? { ref: 'VDD', value: '1.8' }
   const order = chainOrder(parts)
 
-  // 1) 行分け: すべての信号ピンにラベルが付く最悪の幅で見積もる
+  // 1) 行分け: 各ピンにラベルが付く場合の幅で見積もる
   const rows: LayoutPart[][] = [[]]
   let rowWidth = 0
   for (const part of order) {
     const worst = [
       ...globalAttachments(part, sup),
-      ...signalPins(part).map((p) => makeAttachment(part, p.handle, p.net, 'label', sup)),
+      ...part.pins.flatMap((pin) => {
+        const label = labels?.get(spiceNetKey(pin.net))
+        return label || (!labels && !isGlobal(pin.net))
+          ? [makeAttachment(part, pin.handle, label?.name ?? pin.net, 'label', sup)]
+          : []
+      }),
     ]
     const e = extents(part, worst)
     const w = e.x1 - e.x0 + PART_GAP
@@ -266,25 +280,57 @@ export function layoutSchematic(
 
   const attachByPart = new Map<LayoutPart, Attachment[]>()
   const attach = (a: Attachment) => attachByPart.set(a.part, [...(attachByPart.get(a.part) ?? []), a])
-  for (const part of order) globalAttachments(part, sup).forEach(attach)
+  const shownLabels = new Set<string>()
+  const attachLabel = (part: LayoutPart, handle: string, net: string, kind: AttachKind) => {
+    const key = spiceNetKey(net)
+    const label = labels?.get(key)
+    const attachment = makeAttachment(part, handle, label?.name ?? net, kind, sup, attachByPart.get(part))
+    if (label) {
+      attachment.data = importedLabelData(attachment.data, net, label.showWaveform)
+      shownLabels.add(key)
+    }
+    attach(attachment)
+  }
+  for (const part of order) {
+    globalAttachments(part, sup).forEach(attach)
+    if (!labels) continue
+    const pins = signalPins(part).filter(({ net }) => isSpiceNetToken(net))
+    if (pins.length) part.node.data.importedNetNames = Object.fromEntries(pins.map(({ handle, net }) => [handle, net]))
+    for (const pin of part.pins) {
+      const key = spiceNetKey(pin.net)
+      if (isGlobal(pin.net) && labels.has(key) && !shownLabels.has(key)) {
+        attachLabel(part, pin.handle, pin.net, 'label')
+      }
+    }
+  }
 
+  const lastPinByNet = new Map<string, PinRef>()
   for (const c of clusters) {
     for (let i = 0; i + 1 < c.pins.length; i++) {
       const a = c.pins[i]
       const b = c.pins[i + 1]
       addEdge(a.part.node.id, a.handle, b.part.node.id, b.handle)
     }
+    if (labels && !labels.has(spiceNetKey(c.net))) {
+      // 行をまたぐ同一ネットも、ラベルのない場合は連続したワイヤで表す。
+      const last = lastPinByNet.get(c.net)
+      const first = c.pins[0]
+      if (last) addEdge(last.part.node.id, last.handle, first.part.node.id, first.handle)
+      lastPinByNet.set(c.net, c.pins[c.pins.length - 1])
+      continue
+    }
     // ネット名を残すため各クラスタに 1 つラベルを付ける（駆動ピン優先）。
     // 右向きピンは隣への直結ワイヤが真横に伸びるので、ラベルは一段上にずらす
     const host = c.pins.find((p) => p.role === 'out') ?? c.pins[0]
     const hostDir = symbolGeom(host.part.node.data).pins[host.handle].dir
     const kind = c.pins.length > 1 && hostDir === Position.Right ? 'label_offset' : 'label'
-    attach(makeAttachment(host.part, host.handle, c.net, kind, sup, attachByPart.get(host.part)))
+    attachLabel(host.part, host.handle, c.net, kind)
   }
 
   // 3) 座標を確定（行内は付属記号どうしが重ならない間隔で詰める）
   let prevBottom: number | null = null
   for (const row of rows) {
+    if (!row.length) continue
     const ext = row.map((part) => ({ part, e: extents(part, attachByPart.get(part) ?? []), ay: anchorY(part) }))
     const top = Math.min(...ext.map(({ e, ay }) => e.y0 - ay))
     const bottom = Math.max(...ext.map(({ e, ay }) => e.y1 - ay))
@@ -321,6 +367,14 @@ export function layoutSchematic(
       position: { x: MARGIN, y: MARGIN },
       data: { kind: 'vdd', ref: supply.ref, value: supply.value },
     })
+  }
+
+  let labelY = (prevBottom ?? MARGIN) + ROW_GAP
+  for (const [net, label] of labels ?? []) {
+    if (shownLabels.has(net)) continue
+    const data = importedLabelData(attachmentData('label', label.name, sup), net, label.showWaveform)
+    nodes.push({ id: `net_label_${++seq}`, type: 'net_label', position: { x: MARGIN, y: labelY }, data })
+    labelY += symbolGeom(data).height + GRID
   }
 
   return { nodes, edges }

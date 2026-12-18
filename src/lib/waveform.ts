@@ -1,20 +1,35 @@
 import type { ResultType } from './simulation'
 import { messages } from '../i18n'
+import { spiceNameKey, spiceNetKey, type NetlistSignals } from '../schematic/netlistSignals'
 
 export type WaveformTrace = {
+  sourceIndex: number
   name: string
   color: string
   values: number[]
+  initiallyVisible: boolean
+  ac?: { decibels: (number | null)[]; phase: (number | null)[] }
 }
 
 export type WaveformData = {
+  axisIndex: number
   xLabel: string
   yLabel: string
   /** 横軸の単位（時間なら s、周波数なら Hz） */
   xUnit: string
   x: number[]
   traces: WaveformTrace[]
+  missing: { name: string; open: boolean }[]
+  ac?: { canUseLogFrequency: boolean }
 }
+
+export type AcDisplayOptions = {
+  amplitude: 'magnitude' | 'db'
+  frequency: 'linear' | 'log'
+  phase: boolean
+}
+
+export const DEFAULT_AC_DISPLAY: AcDisplayOptions = { amplitude: 'db', frequency: 'log', phase: true }
 
 /**
  * 波形の色。Agile-X のブランド色を基にし、白地で線が見えるよう明るすぎる色（ゴールドなど）は
@@ -55,11 +70,16 @@ function siPrefix(maxAbs: number): [number, string] {
   return [exp, SI_PREFIXES.find(([e]) => e === exp)?.[1] ?? '']
 }
 
-/** 1 つの値を有効数字 3 桁で SI 接頭辞つきにする（例: 4.7e-6 → "4.7 µF"） */
-function formatSiValue(v: number, unit: string): string {
+/** 1 つの値を SI 接頭辞と指定の有効数字（既定は 3 桁）で表す（例: 4.7e-6 → "4.7 µF"）。 */
+export function formatSiValue(v: number, unit: string, precision = 3): string {
   if (v === 0) return unit ? `0 ${unit}` : '0'
   const [exp, prefix] = siPrefix(Math.abs(v))
-  return `${Number((v / 10 ** exp).toPrecision(3))} ${prefix}${unit}`
+  return `${Number((v / 10 ** exp).toPrecision(precision))} ${prefix}${unit}`
+}
+
+export function formatLogFrequencyTicks(ticks: (number | null)[]): string[] {
+  // uPlot は表示を間引いた目盛りを null で渡す。
+  return ticks.map((tick) => tick === null ? '' : formatSiValue(tick, 'Hz'))
 }
 
 /**
@@ -89,44 +109,21 @@ export function formatSiTicks(ticks: number[], unit: string): string[] {
   })
 }
 
-const POWER_RAIL_RE = /^v\(vdd\)$/i
-const GROUND_RAIL_RE = /^v\(0\)$/i
-
-function isFlatTrace(values: number[]): boolean {
-  if (values.length === 0) return true
-  let min = values[0]
-  let max = values[0]
-  for (const v of values) {
-    if (v < min) min = v
-    if (v > max) max = v
-  }
-  return max - min < 1e-9
-}
-
-function shouldIncludeTrace(name: string, values: number[]): boolean {
-  if (POWER_RAIL_RE.test(name) || GROUND_RAIL_RE.test(name)) return false
-  if (/^i\(v(vdd)?\)$/i.test(name)) return false
-  if (isFlatTrace(values)) return false
-  return true
-}
-
-function magnitude(real: number, img: number): number {
-  return Math.sqrt(real * real + img * img)
-}
-
 function findAxisIndex(result: ResultType): number {
   const names = result.variableNames.map((n) => n.toLowerCase())
   const timeIdx = names.indexOf('time')
   if (timeIdx >= 0) return timeIdx
   const freqIdx = names.indexOf('frequency')
   if (freqIdx >= 0) return freqIdx
-  return 0
+  return result.numPoints === 1 ? -1 : 0
 }
 
-function axisUnit(axisName: string): string {
+function axisUnit(axisName: string, type?: string): string {
   const lower = axisName.toLowerCase()
   if (lower === 'time') return 's'
   if (lower === 'frequency') return 'Hz'
+  if (type?.toLowerCase() === 'voltage') return 'V'
+  if (type?.toLowerCase() === 'current') return 'A'
   return ''
 }
 
@@ -151,50 +148,62 @@ export function waveformLabels(
   }
 }
 
-export function resultToWaveform(result: ResultType): WaveformData {
+export function resultToWaveform(result: ResultType, signals: NetlistSignals): WaveformData {
   const axisIdx = findAxisIndex(result)
-
-  if (result.dataType === 'complex') {
-    const axis = result.data[axisIdx]
-    const x =
-      axis?.values.map((v) => magnitude(v.real, v.img)) ??
-      result.data[0]?.values.map((_, i) => i) ??
-      []
-
-    const traces: WaveformTrace[] = []
-    let colorIdx = 0
-
-    for (let i = 0; i < result.data.length; i++) {
-      if (i === axisIdx) continue
-      const series = result.data[i]
-      const values = series.values.map((v) => magnitude(v.real, v.img))
-      if (!shouldIncludeTrace(series.name, values)) continue
-      traces.push({
-        name: `${series.name} |V|`,
-        color: TRACE_COLORS[colorIdx % TRACE_COLORS.length],
-        values,
-      })
-      colorIdx++
-    }
-
-    return { ...waveformLabels(result), xUnit: axisUnit(result.variableNames[axisIdx] ?? ''), x, traces }
-  }
-
-  const x = result.data[axisIdx]?.values ?? []
+  const xUnit = axisUnit(result.variableNames[axisIdx] ?? '', result.data[axisIdx]?.type)
+  const isAc = result.dataType === 'complex' && xUnit === 'Hz'
+  const valuesOf = (i: number) => result.dataType === 'complex'
+    ? result.data[i].values.map((v) => Math.hypot(v.real, v.img))
+    : result.data[i].values
+  const sweep = axisIdx === -1 ? [0] : isAc
+    ? result.data[axisIdx]?.values.map((v) => v.real) ?? []
+    : result.data[axisIdx] ? valuesOf(axisIdx) : []
+  // uPlot の検索は昇順を前提とする。描画用の配列だけを反転し、CSV には元の掃引順を残す。
+  const descending = sweep[0] > sweep[sweep.length - 1] &&
+    sweep.every((value, i) => i === 0 || value <= sweep[i - 1])
+  const inPlotOrder = <T>(values: T[]): T[] => descending ? values.slice().reverse() : values
+  const x = inPlotOrder(sweep)
   const traces: WaveformTrace[] = []
-  let colorIdx = 0
+  const foundLabels = new Set<string>()
+  const foundProbes = new Set<string>()
 
   for (let i = 0; i < result.data.length; i++) {
     if (i === axisIdx) continue
     const series = result.data[i]
-    if (!shouldIncludeTrace(series.name, series.values)) continue
+    if (!series.values.length) continue
+    const voltage = /^v\((.*)\)$/i.exec(series.name)
+    const current = /^i\((.*)\)$/i.exec(series.name)
+    const net = spiceNetKey(voltage?.[1] ?? series.name)
+    const source = current && spiceNameKey(current[1])
+    const label = signals.labels.get(net)
+    const probe = source && signals.probes.get(source)
+    if (!voltage && series.type.toLowerCase() !== 'voltage' && !probe) continue
+    if (label) foundLabels.add(net)
+    if (source && probe) foundProbes.add(source)
+    const name = probe ? 'I(' + probe + ')' : label ? 'v(' + label.name + ')' : series.name
+    const values = valuesOf(i)
+    const ac = isAc ? {
+      decibels: inPlotOrder(values.map((v) => v > 0 ? 20 * Math.log10(v) : null)),
+      phase: inPlotOrder(result.data[i].values.map(({ real, img }, j) =>
+        values[j] > 0 ? Math.atan2(img, real) * 180 / Math.PI : null,
+      )),
+    } : undefined
     traces.push({
-      name: series.name,
-      color: TRACE_COLORS[colorIdx % TRACE_COLORS.length],
-      values: series.values,
+      sourceIndex: i,
+      name,
+      color: TRACE_COLORS[traces.length % TRACE_COLORS.length],
+      values: inPlotOrder(values),
+      initiallyVisible: !!(label?.showWaveform || probe),
+      ac,
     })
-    colorIdx++
   }
 
-  return { ...waveformLabels(result), xUnit: axisUnit(result.variableNames[axisIdx] ?? ''), x, traces }
+  const missing = [...signals.labels].flatMap(([key, label]) =>
+    foundLabels.has(key) ? [] : [{ name: 'v(' + label.name + ')', open: label.open }],
+  )
+  for (const [source, ref] of signals.probes) {
+    if (!foundProbes.has(source)) missing.push({ name: 'I(' + ref + ')', open: false })
+  }
+  const ac = isAc ? { canUseLogFrequency: x.length > 0 && x.every((f) => Number.isFinite(f) && f > 0) } : undefined
+  return { ...waveformLabels(result), axisIndex: axisIdx, xUnit, x, traces, missing, ac }
 }

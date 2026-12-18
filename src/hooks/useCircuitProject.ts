@@ -1,14 +1,11 @@
 import { useCallback, useRef, useState } from 'react'
 import type { SchematicDocument } from '../schematic/types'
-import { DEFAULT_SCHEMATIC } from '../schematic/defaultSchematic'
-import {
-  buildSampleNetlist,
-  DEFAULT_NETLIST,
-  DEFAULT_SAMPLE_ID,
-  type SampleId,
-} from '../samples/circuits'
+import { DEFAULT_SCHEMATIC, EMPTY_SCHEMATIC } from '../schematic/defaultSchematic'
+import { buildSampleNetlist, DEFAULT_NETLIST, sampleNetlistToSchematic, type SampleId } from '../samples/circuits'
 import { netlistToSchematic } from '../schematic/netlistToSchematic'
-import { schematicToNetlist } from '../schematic/netlist'
+import { preserveNetlistLayout } from '../schematic/preserveNetlistLayout'
+import { assertValidSpiceAppendix, extractSpiceAppendix, hasSchematicComponents, netlistWithBulkWiring, netlistWithSpiceAppendix, netlistWithWaveformLabels, schematicToNetlist } from '../schematic/netlist'
+import { schematicTitle, serializeSchematic } from '../schematic/file'
 import type { DesignTab } from '../components/DesignPane'
 
 /** 回路図の編集を取り消し履歴に積むときの情報 */
@@ -21,43 +18,49 @@ export type SchematicUndoPoint = {
 
 const UNDO_LIMIT = 100
 const MERGE_MS = 1000
+const INITIAL_NETLIST = netlistWithWaveformLabels(DEFAULT_NETLIST, DEFAULT_SCHEMATIC)
 
-/** 回路図から生成されるネットリスト（生成できない回路図は null） */
+/** 空の回路図は空文字列、部品があっても生成できない回路図は null。 */
 function netlistOf(doc: SchematicDocument): string | null {
   try {
-    return schematicToNetlist(doc)
+    return netlistWithBulkWiring(schematicToNetlist(doc), doc)
   } catch {
-    return null
+    return hasSchematicComponents(doc) ? null : ''
   }
 }
 
-export function useCircuitProject() {
-  const [sampleId, setSampleId] = useState<SampleId | null>(DEFAULT_SAMPLE_ID)
-  const [schematicFileName, setSchematicFileName] = useState<string | null>(null)
-  const [schematic, setSchematicState] = useState<SchematicDocument>(DEFAULT_SCHEMATIC)
-  const [netlist, setNetlist] = useState(DEFAULT_NETLIST)
+export function useCircuitProject(initialTitle: string) {
+  const [schematic, setSchematicState] = useState<SchematicDocument>(() => ({ ...DEFAULT_SCHEMATIC, title: initialTitle }))
+  const [initialSnapshot] = useState(() => ({
+    file: serializeSchematic(schematic),
+    netlist: netlistOf(schematic),
+  }))
+  const [netlist, setNetlist] = useState(INITIAL_NETLIST)
+  const [backendNetlist, setBackendNetlist] = useState(INITIAL_NETLIST)
   const [designTab, setDesignTab] = useState<DesignTab>('schematic')
-  const [schematicDirty, setSchematicDirty] = useState(false)
-  const [netlistSource, setNetlistSource] = useState<'schematic' | 'manual'>(
-    'schematic',
-  )
-  // ネットリストから回路図を作り直した回数（ブロック図の表示範囲を合わせ直す合図）
+  const [schematicEdited, setSchematicEdited] = useState(false)
+  const [netlistUnparsed, setNetlistUnparsed] = useState(false)
+  // ファイルを読み込んだときにブロック図を表示し直す合図
   const [importRevision, setImportRevision] = useState(0)
+  const [projectRevision, setProjectRevision] = useState(0)
 
-  // 取り消し／やり直しは最新の回路図・ネットリストに対して行うので ref でも持つ
+  // 取り消し／やり直しとファイル保存は最新の回路図に対して行う。
   const schematicRef = useRef(schematic)
-  const netlistRef = useRef(netlist)
-  // 最後にネットリストと揃えた時点の回路図が生成するネットリスト。
-  // 未同期かどうかはネットリスト本文（サンプルはコメント付きの手書き書式）ではなく
-  // これと比べる。React Flow が表示時に寸法を通知しても未同期にならない
-  const syncedSchematicNetlist = useRef<string | null>(netlistOf(schematic))
-  const isDirty = useCallback(
-    (doc: SchematicDocument) => netlistOf(doc) !== syncedSchematicNetlist.current,
-    [],
-  )
-  const markSynced = useCallback((doc: SchematicDocument) => {
-    syncedSchematicNetlist.current = netlistOf(doc)
-    setSchematicDirty(false)
+  const netlistEditStart = useRef<SchematicDocument | null>(null)
+  const savedSchematic = useRef(initialSnapshot.file)
+  const netlistBeforeEdits = useRef(INITIAL_NETLIST)
+  const editedNetlist = useRef(false)
+  // 最後にネットリストを読み込んだか更新した時点の回路図を基準にする。
+  // 手書きネットリストの書式や React Flow の寸法通知は回路図の編集に数えない。
+  const schematicBaseline = useRef(initialSnapshot.netlist)
+  const updateSchematicEdited = useCallback((doc: SchematicDocument, edited = false) => {
+    const generated = netlistOf(doc)
+    const changed = generated !== schematicBaseline.current
+    setSchematicEdited((previous) => changed || (generated === null && (edited || previous)))
+  }, [])
+  const resetSchematicBaseline = useCallback((doc: SchematicDocument) => {
+    schematicBaseline.current = netlistOf(doc)
+    setSchematicEdited(false)
   }, [])
   const history = useRef({
     past: [] as SchematicDocument[],
@@ -94,9 +97,9 @@ export function useCircuitProject() {
         h.lastAt = now
       }
       setSchematic(doc)
-      setSchematicDirty(isDirty(doc))
+      updateSchematicEdited(doc, Boolean(undo))
     },
-    [setSchematic, isDirty],
+    [setSchematic, updateSchematicEdited],
   )
 
   const stepHistory = useCallback(
@@ -107,85 +110,151 @@ export function useCircuitProject() {
       h[from === 'past' ? 'future' : 'past'].push(schematicRef.current)
       h.lastKey = undefined
       setSchematic(doc)
-      setSchematicDirty(isDirty(doc))
+      updateSchematicEdited(doc, true)
     },
-    [setSchematic, isDirty],
+    [setSchematic, updateSchematicEdited],
   )
   const undoSchematic = useCallback(() => stepHistory('past'), [stepHistory])
   const redoSchematic = useCallback(() => stepHistory('future'), [stepHistory])
 
+  const beginNetlistEdit = useCallback(() => {
+    netlistEditStart.current = schematicRef.current
+  }, [])
+
   const onNetlistChange = useCallback(
     (value: string) => {
-      netlistRef.current = value
-      setNetlist(value)
-      setNetlistSource('manual')
-      const imported = netlistToSchematic(value)
+      const section = extractSpiceAppendix(value)
+      const source = section?.netlist ?? value
+      const spiceAppendix = section?.appendix || undefined
+      setNetlist(source)
+      editedNetlist.current = source !== netlistBeforeEdits.current
+      const imported = netlistToSchematic(source, { onlyDeclaredLabels: true })
+      setBackendNetlist(imported ? netlistWithWaveformLabels(source, imported) : source)
+      setNetlistUnparsed(!imported)
       if (imported) {
-        setSchematic(imported)
+        const before = schematicRef.current
+        const doc = { ...imported, title: before.title, description: imported.description ?? before.description, spiceAppendix }
+        setSchematic(preserveNetlistLayout(doc, before, netlistEditStart.current ?? before))
         resetHistory()
-        setImportRevision((r) => r + 1)
-        // 取り込んだ回路図はこのネットリストと揃っている
-        markSynced(imported)
-      } else {
-        setSchematicDirty(true)
+      } else if (schematicRef.current.spiceAppendix !== spiceAppendix) {
+        setSchematic({ ...schematicRef.current, spiceAppendix })
       }
+      resetSchematicBaseline(schematicRef.current)
     },
-    [setSchematic, resetHistory, markSynced],
+    [setSchematic, resetHistory, resetSchematicBaseline],
   )
 
-  const saveFromSchematic = useCallback((generated: string) => {
-    netlistRef.current = generated
+  const saveFromSchematic = useCallback((generated: string, forBackend: string) => {
     setNetlist(generated)
-    syncedSchematicNetlist.current = generated
-    setSchematicDirty(false)
-    setNetlistSource('schematic')
+    setBackendNetlist(forBackend)
+    schematicBaseline.current = forBackend
+    setSchematicEdited(false)
+    setNetlistUnparsed(false)
+    netlistBeforeEdits.current = generated
+    editedNetlist.current = false
   }, [])
 
   const importSchematic = useCallback((doc: SchematicDocument, fileName: string) => {
-    onSchematicChange(doc, { before: schematicRef.current })
-    setSampleId(null)
-    setSchematicFileName(fileName)
+    const imported = { ...doc, title: schematicTitle(fileName) }
+    onSchematicChange(imported, { before: schematicRef.current })
+    savedSchematic.current = serializeSchematic(imported)
     setImportRevision((r) => r + 1)
   }, [onSchematicChange])
 
+  const noteSchematicSaved = useCallback((fileName: string) => {
+    const doc = { ...schematicRef.current, title: schematicTitle(fileName) }
+    savedSchematic.current = serializeSchematic(doc)
+    setSchematic(doc)
+    updateSchematicEdited(doc, true)
+  }, [setSchematic, updateSchematicEdited])
+
+  const getUnsavedChanges = useCallback(() => ({
+    schematic: serializeSchematic(schematicRef.current) !== savedSchematic.current,
+    netlist: editedNetlist.current,
+  }), [])
+
+  const openCircuit = useCallback((doc: SchematicDocument, source: string, backend = source, tab: DesignTab = 'schematic') => {
+    netlistEditStart.current = null
+    setSchematic(doc)
+    setNetlist(source)
+    setBackendNetlist(backend)
+    setDesignTab(tab)
+    resetHistory()
+    setProjectRevision((r) => r + 1)
+    resetSchematicBaseline(doc)
+    setNetlistUnparsed(false)
+    savedSchematic.current = serializeSchematic(doc)
+    netlistBeforeEdits.current = source
+    editedNetlist.current = false
+  }, [setSchematic, resetHistory, resetSchematicBaseline])
+
+  const openNetlist = useCallback((text: string, fileName: string) => {
+    const normalized = text.replace(/\r\n?/g, '\n')
+    const section = extractSpiceAppendix(normalized)
+    const source = section?.netlist ?? normalized
+    let unsupported = 0
+    const imported = netlistToSchematic(source, {
+      skipTitle: true,
+      onlyDeclaredLabels: true,
+      onUnsupportedElement: () => { unsupported += 1 },
+    })
+    const title = fileName.replace(/\.[^.]+$/, '') || fileName
+    const doc = { ...(imported ?? EMPTY_SCHEMATIC), title, spiceAppendix: section?.appendix || undefined }
+    openCircuit(doc, source, imported ? netlistWithWaveformLabels(source, doc) : source, 'netlist')
+    setNetlistUnparsed(!imported || unsupported > 0)
+    return { hasSchematic: Boolean(imported), unsupported }
+  }, [openCircuit])
+
+  const noteNetlistSaved = useCallback(() => {
+    netlistBeforeEdits.current = netlist
+    editedNetlist.current = false
+  }, [netlist])
+
+  const newCircuit = useCallback(() => openCircuit(EMPTY_SCHEMATIC, ''), [openCircuit])
+
   const loadSample = useCallback(
-    (id: SampleId) => {
+    (id: SampleId, title: string) => {
       const generated = buildSampleNetlist(id)
-      const imported = netlistToSchematic(generated)
-      setSampleId(id)
-      setSchematicFileName(null)
-      netlistRef.current = generated
-      setNetlist(generated)
-      setNetlistSource('schematic')
-      if (imported) {
-        setSchematic(imported)
-        resetHistory()
-        setImportRevision((r) => r + 1)
-        markSynced(imported)
-      } else {
-        setSchematicDirty(true)
-      }
+      const imported = sampleNetlistToSchematic(id, generated)
+      if (imported) openCircuit({ ...imported, title }, netlistWithWaveformLabels(generated, imported))
     },
-    [setSchematic, resetHistory, markSynced],
+    [openCircuit],
   )
 
+  const prepareSimulationNetlist = useCallback(() => {
+    const doc = schematicRef.current
+    assertValidSpiceAppendix(doc.spiceAppendix)
+    if (!schematicEdited) return netlistWithSpiceAppendix(backendNetlist, doc.spiceAppendix)
+    const generated = schematicToNetlist(doc)
+    const forBackend = netlistWithBulkWiring(generated, doc)
+    const simulationNetlist = netlistWithSpiceAppendix(forBackend, doc.spiceAppendix)
+    saveFromSchematic(generated, forBackend)
+    return simulationNetlist
+  }, [backendNetlist, saveFromSchematic, schematicEdited])
+
   return {
-    sampleId,
-    schematicFileName,
-    setSchematicFileName,
     schematic,
     netlist,
+    backendNetlist,
     designTab,
-    schematicDirty,
-    netlistSource,
+    schematicDirty: schematicEdited || netlistUnparsed,
+    canSimulate: schematicEdited ? hasSchematicComponents(schematic) : Boolean(backendNetlist.trim()),
+    prepareSimulationNetlist,
     importRevision,
+    projectRevision,
     setDesignTab,
     onSchematicChange,
     undoSchematic,
     redoSchematic,
+    beginNetlistEdit,
     onNetlistChange,
     saveFromSchematic,
     importSchematic,
+    noteSchematicSaved,
+    getUnsavedChanges,
+    newCircuit,
     loadSample,
+    openNetlist,
+    noteNetlistSaved,
   }
 }

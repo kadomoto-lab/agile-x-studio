@@ -39,8 +39,8 @@ two PMOS and two NMOS transistors, and how its METAL5 pins are wired makes it an
 
 | Part | Base cells | Placement |
 |---|---|---|
-| INV, NAND2, NOR2, `Z__GABASECELL` | one per gate | placed and routed on the gate array |
-| NMOS, PMOS, MOS Cap, R, C, L, sources | none | simulation only |
+| INV, NAND2, NOR2, `Z__GABASECELL`, NMOS, PMOS, MOS Cap | one per part | placed and routed on the gate array |
+| R, C, L, sources | none | simulation only |
 
 A circuit that does not fit in one row is spread over several rows, and the routes between rows use jumpers built
 into the base. See [Layout](guide/layout.md) and [Gate array](reference/gate-array.md).

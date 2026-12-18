@@ -55,6 +55,8 @@ def _add_seg(
     net_key: str,
     path_id: int,
 ) -> None:
+    if (seg.x0, seg.y0) == (seg.x1, seg.y1):
+        return
     key = _seg_key(seg)
     if key in seen:
         return
@@ -232,8 +234,6 @@ def route_power_nets(
     all_segments: list[WireSegment] = []
 
     for net_key, pins in sorted(by_net.items(), key=lambda item: item[0]):
-        if len(pins) < 2:
-            continue
         kind = net_kind(net_key)
         if kind == "vdd":
             all_segments.extend(_route_vdd_net(pins, net_key))

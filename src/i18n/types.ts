@@ -8,18 +8,20 @@ export type Messages = {
 
   app: {
     runSimulation: string
-    running: string
+    stopSimulation: string
     waveform: string
     waveformPts: (points: number, signals: number) => string
     console: string
     logSimStart: string
+    logSimCancelled: string
     logSimComplete: (traces: number, points: number, dataType: string) => string
     logEngineLoading: string
     logEngineReady: (version: string) => string
     logEngineInitFailed: (detail: string) => string
     logSchematicSynced: string
-    sampleCircuit: string
-    circuit: string
+    openSampleCircuit: string
+    newCircuit: string
+    untitledCircuit: string
     sampleRing31: string
     sampleInv2Pulse: string
     sampleAdder4: string
@@ -35,16 +37,37 @@ export type Messages = {
     modified: string
     syncToNetlistAndLayout: string
     syncLayout: string
+    layoutEmpty: string
     saveSchematic: string
     fileName: string
     cancel: string
     confirmSave: string
+    unsavedCircuit: string
+    discardChanges: string
+    netlistExcludedFromSave: string
+    netlistMode: string
+    netlistView: string
+    netlistEdit: string
+    openNetlist: string
+    saveNetlist: string
+    logNetlistLoaded: (name: string) => string
+    netlistFileInvalid: string
+    netlistImportFailed: string
+    netlistExportFailed: string
+    netlistNoSchematic: string
+    netlistPartialSchematic: (count: number) => string
+    spiceAppendixEndError: string
+    analysisEndError: string
     importSchematic: string
     importSchematicHint: string
     schematicFileInvalid: string
     schematicExportFailed: string
     schematicImportFailed: string
     wiringHint: string
+    conflictingLabels: (first: string, second: string) => string
+    invalidCurrentProbeRef: (ref: string) => string
+    openCurrentProbe: (ref: string) => string
+    shortedCurrentProbe: (ref: string) => string
   }
 
   library: {
@@ -58,18 +81,24 @@ export type Messages = {
 
   properties: {
     title: string
-    circuitTitle: string
+    circuitDescription: string
     analysis: string
     analysisTran: string
     analysisAc: string
     analysisOp: string
+    analysisDirect: string
+    spiceAppendix: string
     selectBlock: string
     fieldRef: string
     fieldValue: string
+    fieldParallelCount: string
+    currentProbeHint: string
     fieldVoltage: string
     fieldSubckt: string
     fieldSpice: string
     fieldNetName: string
+    showWaveform: string
+    fieldRotation: string
     fieldFlip: string
     fieldPad: (direction: 'in' | 'out') => string
     voltagePolarityHint: string
@@ -77,6 +106,7 @@ export type Messages = {
   }
 
   waveform: {
+    resetView: string
     downloadCsv: string
     downloadFailed: string
     emptyTitle: string
@@ -85,7 +115,18 @@ export type Messages = {
     axisTime: string
     axisFrequency: string
     yAmplitude: string
+    linearFrequency: string
+    logFrequency: string
+    phase: string
+    resizePlot: (name: string) => string
     yValue: string
+    selectSignals: string
+    showHiddenSignals: (count: number) => string
+    hideHiddenSignals: string
+    reorderSignal: string
+    noSignals: string
+    unconnectedSignal: (name: string) => string
+    missingSignal: (name: string) => string
   }
 
   console: {

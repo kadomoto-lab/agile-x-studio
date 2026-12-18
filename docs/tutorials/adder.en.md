@@ -15,7 +15,7 @@ This tutorial uses the 4-bit adder sample (36 NAND2 gates) to check that:
 
 ## 1. Open the sample
 
-In **Sample circuit**, choose **4-bit adder (36× NAND2, 2 rows)**.
+Click **Open sample circuit** and choose **4-bit adder (36× NAND2, 2 rows)**.
 
 ![Schematic of the 4-bit adder](../images/en/schematic-adder.png)
 
@@ -65,8 +65,8 @@ simulation. See [Netlist](../guide/netlist.md#ga-io) for the format.
 
 Press **Run simulation**.
 
-The adder's netlist has 81 signals, including the nodes inside the gates. Use the signal buttons to hide everything
-except `a0`–`a3`, `b0`–`b3`, `cin`, `s0`–`s3`, `c1`–`c3` and `cout`, and it becomes easy to read.
+The inputs `a0`–`a3`, `b0`–`b3` and `cin` and the outputs `s0`–`s3` and `cout` are shown by default. To watch the
+carry propagate, use **Show hidden waveforms** and turn on `c1`–`c3`.
 
 ![Waveforms of the adder's inputs and outputs](../images/en/waveform-adder.png)
 

@@ -9,6 +9,7 @@ export type ComponentKind =
   | 'voltage_pulse'
   | 'voltage_ac'
   | 'current_dc'
+  | 'current_probe'
   | 'ground'
   | 'vdd'
   | 'net_label'
@@ -22,15 +23,29 @@ export type ComponentKind =
   | 'moscap'
   | 'gabasecell'
 
+export const SYMBOL_ROTATIONS = [0, 90, 180, 270] as const
+export type SymbolRotation = (typeof SYMBOL_ROTATIONS)[number]
+
+export function isSymbolRotation(value: unknown): value is SymbolRotation {
+  return SYMBOL_ROTATIONS.some((angle) => angle === value)
+}
+
 export type CircuitNodeData = {
   kind: ComponentKind
   ref: string
   value: string
+  parallelCount?: number
   /** net_label 用 */
   netName?: string
+  /** net_label 用。省略時は波形を初期表示する。 */
+  showWaveform?: boolean
+  /** 取り込んだ SPICE ネット名。接続自体はワイヤとラベルで決まる。 */
+  importedNetNames?: Record<string, string>
   /** ga_io_in / ga_io_out 用: 0–12 */
   padIndex?: number
-  /** net_label 用: true でピンを右側に置く（左向きに読むラベル） */
+  /** 時計回りの回転角。省略時は 0°。 */
+  rotation?: SymbolRotation
+  /** 回転前のシンボルを左右反転する。 */
   flip?: boolean
 }
 
@@ -38,10 +53,12 @@ export type CircuitNode = Node<CircuitNodeData, ComponentKind>
 
 export type CircuitEdge = Edge
 
-export type AnalysisType = 'tran' | 'ac' | 'op'
+export type AnalysisType = 'tran' | 'ac' | 'op' | 'custom'
 
 export type SchematicDocument = {
   title: string
+  description?: string
+  spiceAppendix?: string
   nodes: CircuitNode[]
   edges: CircuitEdge[]
   analysis: {

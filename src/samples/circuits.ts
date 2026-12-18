@@ -1,3 +1,6 @@
+import { analysisSection } from '../schematic/netlist'
+import { waveformLabelKey } from '../schematic/netlistSignals'
+import { netlistToSchematic } from '../schematic/netlistToSchematic'
 import { SPICE_PREAMBLE } from '../schematic/spice/gabasecell'
 
 export type SampleId = 'ring31' | 'inv2Pulse' | 'adder4'
@@ -29,7 +32,7 @@ function buildRingOscillatorBody(stages: number): string {
     '* power supplies',
     'VVDD VDD 0 dc 1.8',
     '',
-    '.tran 10p 50n uic',
+    ...analysisSection({ type: 'tran', params: '10p 50n uic' }),
     '.end',
     '',
   )
@@ -47,7 +50,7 @@ function buildInv2PulseBody(): string {
     '* power supplies',
     'VVDD VDD 0 dc 1.8',
     '',
-    '.tran 10p 500n',
+    ...analysisSection({ type: 'tran', params: '10p 500n' }),
     '.end',
     '',
   ].join('\n')
@@ -56,6 +59,12 @@ function buildInv2PulseBody(): string {
 /** 入力ベクタ 1 ステップの長さ [ns]（4 ビット分のキャリー伝搬より十分長く取る） */
 const ADDER_STEP_NS = 20
 const ADDER_BITS = 4
+const ADDER_INPUTS = [
+  ...Array.from({ length: ADDER_BITS }, (_, i) => `a${i}`),
+  ...Array.from({ length: ADDER_BITS }, (_, i) => `b${i}`),
+  'cin',
+]
+const ADDER_OUTPUTS = [...Array.from({ length: ADDER_BITS }, (_, i) => `s${i}`), 'cout']
 
 const EDGE_NS = 0.5
 
@@ -127,21 +136,15 @@ function buildAdder4Body(): string {
   lines.push(`VCIN cin 0 ${stepPulse(0, 1, switchNs)}`)
 
   lines.push('', '* --- chip I/O pads ---')
-  const inputs = [
-    ...Array.from({ length: bits }, (_, i) => `a${i}`),
-    ...Array.from({ length: bits }, (_, i) => `b${i}`),
-    'cin',
-  ]
-  inputs.forEach((net, pad) => lines.push(`* GA_IO IN ${pad} ${net}`))
-  for (let i = 0; i < bits; i++) lines.push(`* GA_IO OUT ${i} s${i}`)
-  lines.push(`* GA_IO OUT ${bits} cout`)
+  ADDER_INPUTS.forEach((net, pad) => lines.push(`* GA_IO IN ${pad} ${net}`))
+  ADDER_OUTPUTS.forEach((net, pad) => lines.push(`* GA_IO OUT ${pad} ${net}`))
 
   lines.push(
     '',
     '* power supplies',
     'VVDD VDD 0 dc 1.8',
     '',
-    `.tran 20p ${steps * ADDER_STEP_NS}n`,
+    ...analysisSection({ type: 'tran', params: `20p ${steps * ADDER_STEP_NS}n` }),
     '.end',
     '',
   )
@@ -154,6 +157,12 @@ const SAMPLE_BODIES: Record<SampleId, () => string> = {
   adder4: buildAdder4Body,
 }
 
+const SAMPLE_WAVEFORM_NETS: Record<SampleId, ReadonlySet<string>> = {
+  ring31: new Set(['n62', 'n4', 'n33', 'n34']),
+  inv2Pulse: new Set(['n1', 'n2', 'n3']),
+  adder4: new Set([...ADDER_INPUTS, ...ADDER_OUTPUTS]),
+}
+
 export const SAMPLE_IDS: SampleId[] = ['ring31', 'inv2Pulse', 'adder4']
 
 export const DEFAULT_SAMPLE_ID: SampleId = 'ring31'
@@ -163,6 +172,17 @@ export function buildSampleNetlist(id: SampleId): string {
   const [title, ...rest] = SAMPLE_BODIES[id]().split('\n')
   const body = rest.join('\n').replace(/^\n+/, '')
   return `${title}\n\n${SPICE_PREAMBLE.trim()}\n\n* --- schematic instances ---\n\n${body}`
+}
+
+export function sampleNetlistToSchematic(id: SampleId, netlist: string) {
+  const schematic = netlistToSchematic(netlist)
+  if (!schematic) return null
+  const visible = SAMPLE_WAVEFORM_NETS[id]
+  for (const { data } of schematic.nodes) {
+    const net = waveformLabelKey(data)
+    if (net && !visible.has(net)) data.showWaveform = false
+  }
+  return schematic
 }
 
 export const DEFAULT_NETLIST = buildSampleNetlist(DEFAULT_SAMPLE_ID)

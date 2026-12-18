@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
+from threading import Event
+
 import gdsfactory as gf
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
@@ -20,6 +25,7 @@ from server.layout import sync_layout_from_netlist
 from server.layout_view import RENDERER
 from server.spice import (
     NetlistRejected,
+    SimulationCancelled,
     SimulationError,
     run_netlist,
     simulator_status,
@@ -114,15 +120,27 @@ def simulate_status() -> dict:
 
 
 @app.post("/api/simulate")
-def simulate(body: SimulateRequest) -> dict:
-    """ネットリストをサーバ側の ngspice で実行し、波形を返す。
+async def simulate(body: SimulateRequest, request: Request) -> dict:
+    """ngspice の波形を返す。リクエストが切断されたら計算を中止する。"""
+    cancelled = Event()
 
-    同期エンドポイント（FastAPI のスレッドプールで実行）なので、
-    実行中も他の API はブロックされない。
-    """
+    async def watch_disconnect() -> None:
+        # この時点で FastAPI は JSON のリクエスト本文を読み終えている。
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        cancelled.set()
+
+    watcher = asyncio.create_task(watch_disconnect())
     try:
-        return run_netlist(body.netlist)
+        return await run_in_threadpool(run_netlist, body.netlist, cancelled=cancelled)
+    except SimulationCancelled as exc:
+        raise HTTPException(status_code=499, detail="Simulation cancelled") from exc
     except NetlistRejected as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except SimulationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    finally:
+        cancelled.set()
+        watcher.cancel()
+        with suppress(asyncio.CancelledError):
+            await watcher

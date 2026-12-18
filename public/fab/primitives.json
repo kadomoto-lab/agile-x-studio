@@ -35,7 +35,7 @@
           "instance": "X_BC",
           "baseCell": "Z__GABASECELL",
           "gateIndex": 0,
-          "spiceLine": "X_BC IN IN OUT VSS OUT OUT VDD OUT VDD VSS Z__GABASECELL",
+          "spiceLine": "X_BC IN IN VSS OUT VSS VDD OUT VDD VDD VSS Z__GABASECELL",
           "pinMap": [
             { "gatePin": "G1", "net": "IN", "primitivePin": "IN" },
             { "gatePin": "G2", "net": "IN", "primitivePin": "IN" },
@@ -176,44 +176,86 @@
       "label": "NMOS",
       "schematicKind": "nmos",
       "spiceSubckt": "NMOS",
-      "gateCount": 0,
-      "fabricationNote": "SPICE device subckt only; no Z__GABASECELL placement",
+      "gateCount": 1,
       "externalPins": [
         { "name": "D", "direction": "inout" },
         { "name": "G", "direction": "input" },
         { "name": "S", "direction": "inout" },
         { "name": "VSS", "direction": "power" }
       ],
-      "gates": []
+      "gates": [
+        {
+          "instance": "X_BC",
+          "baseCell": "Z__GABASECELL",
+          "gateIndex": 0,
+          "spiceLine": "X_BC G VSS D S _NC_N3 _NC_P1 _NC_P2 _NC_P3 Z__GA_VDD VSS Z__GABASECELL",
+          "pinMap": [
+            { "gatePin": "N1", "net": "D", "primitivePin": "D" },
+            { "gatePin": "G1", "net": "G", "primitivePin": "G" },
+            { "gatePin": "G2", "net": "VSS", "primitivePin": "VSS" },
+            { "gatePin": "N2", "net": "S", "primitivePin": "S" }
+          ],
+          "metal5Ties": []
+        }
+      ]
     },
     {
       "id": "PMOS",
       "label": "PMOS",
       "schematicKind": "pmos",
       "spiceSubckt": "PMOS",
-      "gateCount": 0,
-      "fabricationNote": "SPICE device subckt only; no Z__GABASECELL placement",
+      "gateCount": 1,
       "externalPins": [
         { "name": "D", "direction": "inout" },
         { "name": "G", "direction": "input" },
         { "name": "S", "direction": "inout" },
         { "name": "VDD", "direction": "power" }
       ],
-      "gates": []
+      "gates": [
+        {
+          "instance": "X_BC",
+          "baseCell": "Z__GABASECELL",
+          "gateIndex": 0,
+          "spiceLine": "X_BC G VDD _NC_N1 _NC_N2 _NC_N3 D S _NC_P3 VDD 0 Z__GABASECELL",
+          "pinMap": [
+            { "gatePin": "P1", "net": "D", "primitivePin": "D" },
+            { "gatePin": "G1", "net": "G", "primitivePin": "G" },
+            { "gatePin": "G2", "net": "VDD", "primitivePin": "VDD" },
+            { "gatePin": "P2", "net": "S", "primitivePin": "S" }
+          ],
+          "metal5Ties": []
+        }
+      ]
     },
     {
       "id": "MOSCAP",
       "label": "MOS Cap",
       "schematicKind": "moscap",
       "spiceSubckt": "MOSCAP",
-      "gateCount": 0,
-      "fabricationNote": "SPICE device subckt only; no Z__GABASECELL placement",
+      "gateCount": 1,
+      "fabricationNote": "Uses the G1-side NMOS of one base cell with N1 and N2 tied together.",
       "externalPins": [
         { "name": "PLUS", "direction": "inout" },
         { "name": "MINUS", "direction": "input" },
         { "name": "VSS", "direction": "power" }
       ],
-      "gates": []
+      "gates": [
+        {
+          "instance": "X_BC",
+          "baseCell": "Z__GABASECELL",
+          "gateIndex": 0,
+          "spiceLine": "X_BC PLUS VSS MINUS MINUS _NC_N3 _NC_P1 _NC_P2 _NC_P3 Z__GA_VDD VSS Z__GABASECELL",
+          "pinMap": [
+            { "gatePin": "G1", "net": "PLUS", "primitivePin": "PLUS" },
+            { "gatePin": "G2", "net": "VSS", "primitivePin": "VSS" },
+            { "gatePin": "N1", "net": "MINUS", "primitivePin": "MINUS" },
+            { "gatePin": "N2", "net": "MINUS", "primitivePin": "MINUS" }
+          ],
+          "metal5Ties": [
+            { "net": "MINUS", "gatePins": ["N1", "N2"], "externalPin": "MINUS" }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -1,5 +1,5 @@
-import { memo, useContext } from 'react'
-import { Handle, type NodeProps } from '@xyflow/react'
+import { memo, useContext, useLayoutEffect } from 'react'
+import { Handle, useUpdateNodeInternals, type NodeProps } from '@xyflow/react'
 import type { CircuitNode } from '../../schematic/types'
 import { getLibraryItem } from '../../schematic/library'
 import { symbolGeom } from '../../schematic/symbols'
@@ -10,6 +10,10 @@ function CircuitNodeComponent({ id, data, selected }: NodeProps<CircuitNode>) {
   const geom = symbolGeom(data)
   const dangling = useContext(DanglingPinsContext)
   const pinLabels = new Map(getLibraryItem(data.kind).pins.map((p) => [p.id, p.label]))
+  const updateNodeInternals = useUpdateNodeInternals()
+  useLayoutEffect(() => {
+    updateNodeInternals(id)
+  }, [data.flip, data.rotation, id, updateNodeInternals])
 
   return (
     <div className="relative" style={{ width: geom.width, height: geom.height }}>

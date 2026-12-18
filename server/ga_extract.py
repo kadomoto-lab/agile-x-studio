@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from server.fab import get_primitive_by_subckt
-from server.ga_netlist import GaInstance
+from server.ga_netlist import GaInstance, global_net_key
 
 
 @dataclass
@@ -48,9 +48,9 @@ class LayoutProblem:
     required_pairs: list[tuple[str, str]] = field(default_factory=list)
 
 
-def _global_net_key(instance: GaInstance, primitive_pin: str | None, local_net: str) -> str:
+def _endpoint_net_key(instance: GaInstance, primitive_pin: str | None, local_net: str) -> str:
     if primitive_pin:
-        return f"g:{instance.nets[primitive_pin]}"
+        return global_net_key(instance.nets[primitive_pin])
     return f"l:{instance.ref}:{local_net}"
 
 
@@ -73,7 +73,7 @@ def build_layout_problem(instances: list[GaInstance]) -> LayoutProblem:
     ) -> str:
         eid = _endpoint_id(instance.ref, gate_instance, gate_pin)
         if eid not in endpoints_by_id:
-            net_key = _global_net_key(instance, primitive_pin, local_net)
+            net_key = _endpoint_net_key(instance, primitive_pin, local_net)
             ep = NetEndpoint(
                 component_ref=instance.ref,
                 gate_instance=gate_instance,
@@ -98,6 +98,12 @@ def build_layout_problem(instances: list[GaInstance]) -> LayoutProblem:
                 )
             )
             pin_map = {m["gatePin"]: m for m in gate.get("pinMap", [])}
+            # 定義済みのタイがない外部端子も、他セルや I/O に接続できるよう登録する。
+            for gate_pin, mapping in pin_map.items():
+                if primitive_pin := mapping.get("primitivePin"):
+                    add_endpoint(
+                        instance, gate["instance"], gate_pin, primitive_pin, mapping["net"]
+                    )
             for tie in gate.get("metal5Ties", []):
                 pins = tie.get("gatePins", [])
                 ids = [

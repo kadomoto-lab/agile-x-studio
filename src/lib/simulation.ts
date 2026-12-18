@@ -73,15 +73,17 @@ async function errorDetail(res: Response): Promise<string> {
   return text || res.statusText
 }
 
-export async function runNetlist(netlist: string): Promise<RunResult> {
+export async function runNetlist(netlist: string, signal?: AbortSignal): Promise<RunResult> {
   let res: Response
   try {
     res = await fetch('/api/simulate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ netlist }),
+      signal,
     })
   } catch (err) {
+    signal?.throwIfAborted()
     const msg = err instanceof Error ? err.message : String(err)
     throw new Error(messages.simulation.connectFailed(msg), { cause: err })
   }

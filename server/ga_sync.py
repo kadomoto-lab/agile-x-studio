@@ -12,14 +12,11 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from pathlib import Path
 
 from server.fab import get_base_gds_path, load_gate_array_catalog
-from server.ga_channel_router import (
-    _collect_routed_pins,
-    _route_vdd_net,
-    _route_vss_net,
-)
+from server.ga_channel_router import route_power_nets
 from server.ga_extract import (
     LayoutProblem,
     NetEndpoint,
@@ -28,7 +25,7 @@ from server.ga_extract import (
 )
 from server.ga_grid_router import PaintGrid
 from server.ga_io_pads import parse_io_pad_bindings, route_io_pads
-from server.ga_netlist import parse_ga_instances
+from server.ga_netlist import current_probe_layout_nets, ga_bulk_connections, global_net_key, parse_ga_instances
 from server.ga_obstacles import load_jumper_pairs, load_m5_obstacle_boxes
 from server.ga_overlay import generate_overlay_gds
 from server.ga_jumper_climb import connect_global_cross_row, ga_site_for_gate
@@ -121,22 +118,8 @@ def _route_power_nets(
     grid: PaintGrid,
 ) -> list[WireSegment]:
     """VDD/VSS: チャネル規則（垂直タイ + バス横配線）。配線後グリッドに焼き込む。"""
-    by_pins = _collect_routed_pins(problem, placed, catalog)
-    segments: list[WireSegment] = []
-
-    for net_key, pins in sorted(by_pins.items(), key=lambda x: x[0]):
-        if len(pins) < 2:
-            continue
-        kind = net_kind(net_key)
-        if kind == "vdd":
-            psegs = _route_vdd_net(pins, net_key)
-        elif kind == "vss":
-            psegs = _route_vss_net(pins, net_key)
-        else:
-            continue
-        segments.extend(psegs)
-        grid.rasterize_segments(psegs)
-
+    segments = route_power_nets(problem, placed, catalog)
+    grid.rasterize_segments(segments)
     return segments
 
 
@@ -552,6 +535,25 @@ def _route_signal_nets(
     return all_segments
 
 
+def _layout_bulk_defaults(netlist: str, probe_nets: dict[str, str]) -> dict[str, dict[str, str]]:
+    """未配線の電源端子を固定レールに補い、配線済み端子を検証する。"""
+    defaults: dict[str, dict[str, str]] = {}
+    for bulk in ga_bulk_connections(netlist):
+        instance = bulk.instance
+        if not bulk.wired:
+            defaults.setdefault(instance.ref, {})[bulk.pin] = bulk.default_net
+            continue
+        key = global_net_key(bulk.net)
+        layout_key = global_net_key(probe_nets[key]) if key in probe_nets else key
+        if net_kind(layout_key) != bulk.pin.lower():
+            required = "GND (0 or VSS)" if bulk.default_net == "0" else "VDD"
+            raise RuntimeError(
+                f"X{instance.ref} ({instance.subckt}) bulk pin {bulk.pin} is connected to {bulk.net!r}. "
+                f"The layout requires {required}."
+            )
+    return defaults
+
+
 def sync_ga_layout(
     netlist: str,
     overlay_path: Path,
@@ -560,6 +562,18 @@ def sync_ga_layout(
 ) -> dict:
     instances = parse_ga_instances(netlist)
     io_bindings = parse_io_pad_bindings(netlist)
+    probe_nets = current_probe_layout_nets(netlist)
+    bulk_defaults = _layout_bulk_defaults(netlist, probe_nets)
+    if probe_nets or bulk_defaults:
+        instances = [
+            replace(instance, nets={
+                pin: probe_nets.get(global_net_key(net), net)
+                for pin, net in instance.nets.items()
+            } | bulk_defaults.get(instance.ref, {}))
+            for instance in instances
+        ]
+    if probe_nets:
+        io_bindings = [replace(binding, net=probe_nets.get(binding.net_key, binding.net)) for binding in io_bindings]
     if not instances:
         generate_overlay_gds([], overlay_path)
         return {

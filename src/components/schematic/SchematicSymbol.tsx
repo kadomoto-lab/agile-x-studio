@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react'
 import type { CircuitNodeData, ComponentKind } from '../../schematic/types'
 import { isDigitalKind } from '../../schematic/library'
 import {
@@ -5,6 +6,7 @@ import {
   netLabelText,
   SOURCE_VALUE_CHARS,
   symbolGeom,
+  symbolOrientation,
   type SymbolGeom,
 } from '../../schematic/symbols'
 
@@ -22,6 +24,7 @@ const KIND_TINT: Record<ComponentKind, string> = {
   voltage_pulse: '#f8bb00',
   voltage_ac: '#388fca',
   current_dc: '#c0392b',
+  current_probe: '#037b4e',
   inv: '#004fa0',
   nand2: '#002137',
   nor2: '#002137',
@@ -37,6 +40,7 @@ const KIND_TINT: Record<ComponentKind, string> = {
 }
 
 const FONT = "'IBM Plex Mono', ui-monospace, monospace"
+const TextOrientation = createContext({ flipX: false, flipY: false })
 
 /** path / circle / rect 共通の線属性 */
 type Paint = {
@@ -77,11 +81,19 @@ function Text({
   weight?: number
   color?: string
 }) {
+  const { flipX, flipY } = useContext(TextOrientation)
+  const textAnchor = !flipX || anchor === 'middle' ? anchor : anchor === 'start' ? 'end' : 'start'
+  // 反転や 180° 回転を打ち消しても文字の位置がずれないよう、字面の中央を基準にする。
+  const centerY = y - size / 3
+  const transform = flipX || flipY
+    ? `translate(${x} ${centerY}) scale(${flipX ? -1 : 1} ${flipY ? -1 : 1}) translate(${-x} ${-centerY})`
+    : undefined
   return (
     <text
       x={x}
       y={y}
-      textAnchor={anchor}
+      textAnchor={textAnchor}
+      transform={transform}
       fontSize={size}
       fontWeight={weight}
       fill={color}
@@ -97,7 +109,9 @@ function shorten(text: string, max: number): string {
 }
 
 function displayRef(data: CircuitNodeData): string {
-  return isDigitalKind(data.kind) ? `X${data.ref}` : data.ref
+  const ref = isDigitalKind(data.kind) ? `X${data.ref}` : data.ref
+  const count = data.parallelCount ?? 1
+  return count > 1 ? `${ref} ×${count}` : ref
 }
 
 /** 本体・ピン引き出し線。showText=false でライブラリ用アイコンになる。 */
@@ -114,6 +128,15 @@ function SymbolBody({
   const ref = displayRef(data)
 
   switch (kind) {
+    case 'current_probe':
+      return (
+        <>
+          <path d="M0 20H15M45 20H60" {...line} />
+          <rect x={15} y={11} width={30} height={18} rx={3} {...tinted(kind)} />
+          <path d="M22 20H37M32 15L37 20L32 25" {...line} />
+          {showText && <Text x={30} y={8}>{ref}</Text>}
+        </>
+      )
     case 'resistor':
       return (
         <>
@@ -266,17 +289,16 @@ function SymbolBody({
       )
     case 'net_label': {
       const w = geom.width
-      const flip = !!data.flip
       return (
         <>
           <path
-            d={flip ? `M${w} 10L${w - 8} 2H0V18H${w - 8}Z` : `M0 10L8 2H${w}V18H8Z`}
+            d={`M0 10L8 2H${w}V18H8Z`}
             {...line}
             strokeWidth={1}
             fill="#ffffff"
           />
           {showText && (
-            <Text x={flip ? w - 10 : 10} y={13.5} anchor={flip ? 'end' : 'start'}>
+            <Text x={10} y={13.5} anchor="start">
               {netLabelText(data)}
             </Text>
           )}
@@ -320,16 +342,21 @@ function SourceGlyph({ kind }: { kind: ComponentKind }) {
 
 /** キャンバス上のシンボル（ノードと同寸、文字ははみ出し可）。 */
 export function SchematicSymbol({ data }: { data: CircuitNodeData }) {
-  const geom = symbolGeom(data)
+  const { base, matrix, width, height } = symbolOrientation(data)
+  const flipY = data.rotation === 180 || data.rotation === 270
   return (
     <svg
-      width={geom.width}
-      height={geom.height}
-      viewBox={`0 0 ${geom.width} ${geom.height}`}
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
       className="pointer-events-none absolute inset-0 overflow-visible"
       aria-hidden
     >
-      <SymbolBody data={data} geom={geom} showText />
+      <g transform={`matrix(${matrix.join(' ')})`}>
+        <TextOrientation.Provider value={{ flipX: Boolean(data.flip) !== flipY, flipY }}>
+          <SymbolBody data={data} geom={base} showText />
+        </TextOrientation.Provider>
+      </g>
     </svg>
   )
 }

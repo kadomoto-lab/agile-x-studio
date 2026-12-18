@@ -1,6 +1,10 @@
 /** 回路図で自動採番する信号ネットは n10 から（n1–n9 は手動ラベル用に残す）。 */
 export const AUTO_NET_START = 10
 
+export function isSpiceNetToken(value: unknown): value is string {
+  return typeof value === 'string' && !value.includes('\0') && /^[^\s;*(),='"]+$/.test(value)
+}
+
 export function parseNetIndex(name: string): number | null {
   const m = name.match(/^n(\d+)$/)
   return m ? parseInt(m[1], 10) : null

@@ -1,21 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { ChevronDown, Play, Loader2, Download } from 'lucide-react'
+import { Play, Square, Download, FolderOpen, Plus, RotateCcw } from 'lucide-react'
 import { DesignPane } from './components/DesignPane'
 import { WaveformViewer } from './components/WaveformViewer'
 import { Console } from './components/Console'
 import { LanguageToggle } from './components/LanguageToggle'
 import { PaneHeader } from './components/PaneHeader'
 import { initEngine, runNetlist, type RunResult } from './lib/simulation'
-import { resultToWaveform, waveformLabels } from './lib/waveform'
+import { DEFAULT_AC_DISPLAY, resultToWaveform, waveformLabels, type AcDisplayOptions, type WaveformData } from './lib/waveform'
 import { downloadWaveformCsv } from './lib/waveformCsv'
+import { downloadBlob } from './lib/download'
 import { useCircuitProject } from './hooks/useCircuitProject'
 import { messages, useLocale } from './i18n'
-import { SAMPLE_IDS, type SampleId } from './samples/circuits'
+import { DEFAULT_SAMPLE_ID, SAMPLE_IDS, type SampleId } from './samples/circuits'
+import { schematicFilename, schematicTitle } from './schematic/file'
+import { netlistWithSpiceAppendix } from './schematic/netlist'
+import { readNetlistSignals } from './schematic/netlistSignals'
+import { downloadSchematic } from './schematic/saveFile'
 
 type AppStatus = 'idle' | 'loading' | 'ready' | 'error'
+type PendingCircuitSwitch = { apply: () => void; netlistEdited: boolean }
+type SimulationView = { data: RunResult['data']; plot: WaveformData; visibleSeries: ReadonlySet<number> }
 
 const MIN_RUNNING_DISPLAY_MS = 400
+const EMPTY_VISIBLE_SERIES: ReadonlySet<number> = new Set()
+
+function initialVisibleSeries(plot: WaveformData): ReadonlySet<number> {
+  return new Set(plot.traces.filter((trace) => trace.initiallyVisible).map((trace) => trace.sourceIndex))
+}
 
 function waitForUiPaint(): Promise<void> {
   return new Promise((resolve) => {
@@ -32,6 +44,8 @@ function sleep(ms: number): Promise<void> {
 }
 
 const LOGO_URL = `${import.meta.env.BASE_URL}agilex-logo-header.svg`
+const FILE_ACTION_CLASS = 'flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-on-navy/20 px-2.5 text-xs font-medium text-on-navy transition-colors hover:bg-on-navy/10 disabled:opacity-45'
+const DIALOG_BUTTON_CLASS = 'rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-inset'
 
 function sampleLabel(id: SampleId): string {
   switch (id) {
@@ -44,28 +58,61 @@ function sampleLabel(id: SampleId): string {
   }
 }
 
-export default function App() {
-  const project = useCircuitProject()
-  const locale = useLocale()
-  // 軸ラベルはロケール依存のため、生の結果を保持してラベルだけ切替時に付け直す
-  // （traces の同一性を保ち、波形の表示/非表示選択をリセットしない）
-  const [simResult, setSimResult] = useState<RunResult['data'] | null>(null)
-  const baseWaveform = useMemo(
-    () => (simResult ? resultToWaveform(simResult) : null),
-    [simResult],
+const AC_BUTTON_CLASS = 'h-7 whitespace-nowrap px-2 text-xs font-medium text-muted transition-colors hover:bg-surface-inset aria-pressed:bg-accent/10 aria-pressed:text-accent-ink disabled:opacity-45'
+
+function AcDisplayControls({ options, canUseLogFrequency, onChange }: {
+  options: AcDisplayOptions
+  canUseLogFrequency: boolean
+  onChange: (options: AcDisplayOptions) => void
+}) {
+  const { amplitude, frequency, phase } = options
+  const logFrequency = canUseLogFrequency && frequency === 'log'
+  const labels = messages.waveform
+
+  return (
+    <>
+      <div role="group" aria-label={labels.yAmplitude} className="flex shrink-0 overflow-hidden rounded-md border border-border">
+        <button type="button" className={AC_BUTTON_CLASS} aria-pressed={amplitude === 'magnitude'}
+          onClick={() => onChange({ ...options, amplitude: 'magnitude' })}>{labels.yAmplitude}</button>
+        <button type="button" className={`${AC_BUTTON_CLASS} border-l border-border`} aria-pressed={amplitude === 'db'}
+          onClick={() => onChange({ ...options, amplitude: 'db' })}>dB</button>
+      </div>
+      <div role="group" aria-label={labels.axisFrequency} className="flex shrink-0 overflow-hidden rounded-md border border-border">
+        <button type="button" className={AC_BUTTON_CLASS} aria-pressed={!logFrequency}
+          onClick={() => onChange({ ...options, frequency: 'linear' })}>{labels.linearFrequency}</button>
+        <button type="button" className={`${AC_BUTTON_CLASS} border-l border-border`} aria-pressed={logFrequency}
+          disabled={!canUseLogFrequency} onClick={() => onChange({ ...options, frequency: 'log' })}>{labels.logFrequency}</button>
+      </div>
+      <button type="button" className={`${AC_BUTTON_CLASS} shrink-0 rounded-md border border-border`} aria-pressed={phase}
+        onClick={() => onChange({ ...options, phase: !phase })}>{labels.phase}</button>
+    </>
   )
+}
+
+export default function App() {
+  const project = useCircuitProject(sampleLabel(DEFAULT_SAMPLE_ID))
+  const { canSimulate, prepareSimulationNetlist } = project
+  const locale = useLocale()
+  const [simulation, setSimulation] = useState<SimulationView | null>(null)
+  const [acDisplay, setAcDisplay] = useState(DEFAULT_AC_DISPLAY)
+  const [waveformViewKey, setWaveformViewKey] = useState(0)
+  const simResult = simulation?.data
+  const plot = simulation?.plot
+  const visibleSeries = simulation?.visibleSeries ?? EMPTY_VISIBLE_SERIES
+  // 軸ラベルはロケール切替時に付け直す。traces の同一性を保ち、ズームを維持する。
   const waveform = useMemo(
-    () =>
-      simResult && baseWaveform
-        ? { ...baseWaveform, ...waveformLabels(simResult) }
-        : null,
+    () => plot && simResult ? { ...plot, ...waveformLabels(simResult) } : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [simResult, baseWaveform, locale],
+    [plot, simResult, locale],
   )
   const [consoleLines, setConsoleLines] = useState<string[]>([])
   // 起動直後はサーバ側シミュレータの確認中
   const [status, setStatus] = useState<AppStatus>('loading')
   const [isSimulating, setIsSimulating] = useState(false)
+  const [isDesignBusy, setIsDesignBusy] = useState(false)
+  const [pendingSwitch, setPendingSwitch] = useState<PendingCircuitSwitch | null>(null)
+  const [exportName, setExportName] = useState('')
+  const [exportError, setExportError] = useState(false)
   const [splitRatio, setSplitRatio] = useState(48)
   const [consoleHeight, setConsoleHeight] = useState(120)
   const [gdsRevision, setGdsRevision] = useState(0)
@@ -74,25 +121,39 @@ export default function App() {
   )
   const draggingSplit = useRef(false)
   const draggingConsole = useRef(false)
+  const sampleDialog = useRef<HTMLDialogElement>(null)
+  const saveDialog = useRef<HTMLDialogElement>(null)
 
-  const simLockRef = useRef(false)
+  const simulationAbortRef = useRef<AbortController | null>(null)
 
   const appendLog = useCallback((line: string) => {
     setConsoleLines((prev) => [...prev.slice(-200), line])
   }, [])
 
+  const stopSimulation = useCallback(() => {
+    const controller = simulationAbortRef.current
+    if (!controller) return
+    simulationAbortRef.current = null
+    controller.abort()
+    setIsSimulating(false)
+    appendLog(messages.app.logSimCancelled)
+  }, [appendLog])
+
   const runSimulation = useCallback(async () => {
-    if (simLockRef.current) return
-    simLockRef.current = true
+    if (simulationAbortRef.current) return
+    const controller = new AbortController()
+    simulationAbortRef.current = controller
     const startedAt = performance.now()
 
-    flushSync(() => setIsSimulating(true))
-    appendLog(messages.app.logSimStart)
-
-    await waitForUiPaint()
-
     try {
-      const { data, info, errors } = await runNetlist(project.netlist)
+      const netlist = prepareSimulationNetlist()
+      flushSync(() => setIsSimulating(true))
+      appendLog(messages.app.logSimStart)
+      await waitForUiPaint()
+      controller.signal.throwIfAborted()
+
+      const { data, info, errors } = await runNetlist(netlist, controller.signal)
+      controller.signal.throwIfAborted()
 
       if (info.trim()) {
         info
@@ -109,12 +170,13 @@ export default function App() {
         return
       }
 
-      const wf = resultToWaveform(data)
-      if (wf.traces.length === 0 || wf.x.length === 0) {
-        appendLog('ERROR: No plottable signals in simulation result')
-        setStatus('error')
-        return
+      const wf = resultToWaveform(data, readNetlistSignals(netlist))
+      const remaining = MIN_RUNNING_DISPLAY_MS - (performance.now() - startedAt)
+      if (remaining > 0) {
+        await sleep(remaining)
       }
+      controller.signal.throwIfAborted()
+
       appendLog(
         messages.app.logSimComplete(
           wf.traces.length,
@@ -122,24 +184,20 @@ export default function App() {
           data.dataType,
         ),
       )
-
-      const remaining = MIN_RUNNING_DISPLAY_MS - (performance.now() - startedAt)
-      if (remaining > 0) {
-        await sleep(remaining)
-      }
-
-      flushSync(() => setIsSimulating(false))
-      setSimResult(data)
+      setSimulation({ data, plot: wf, visibleSeries: initialVisibleSeries(wf) })
       setStatus('ready')
     } catch (err) {
-      flushSync(() => setIsSimulating(false))
+      if (controller.signal.aborted) return
       const message = err instanceof Error ? err.message : String(err)
       appendLog(`ERROR: ${message}`)
       setStatus('error')
     } finally {
-      simLockRef.current = false
+      if (simulationAbortRef.current === controller) {
+        simulationAbortRef.current = null
+        setIsSimulating(false)
+      }
     }
-  }, [project.netlist, appendLog])
+  }, [prepareSimulationNetlist, appendLog])
 
   useEffect(() => {
     // サーバ側シミュレータ（ngspice）の確認。`npm run dev` では Vite と API が
@@ -205,17 +263,120 @@ export default function App() {
   const isBusy = isSimulating || status === 'loading'
   // 直前の実行・初期化が失敗していても再実行できるようにする
   // （以前は status === 'error' で実行ボタンが恒久的に無効化されていた）
-  const canRun = !isBusy
+  const canRun = !isBusy && !isDesignBusy && canSimulate
+  const canSwitchCircuit = !isSimulating && !isDesignBusy
+  const fileName = schematicFilename(project.schematic.title.trim() || messages.app.untitledCircuit)
+  const title = schematicTitle(fileName)
 
   const layoutUnsynced =
-    project.schematicDirty ||
-    layoutSyncedNetlist === null ||
-    project.netlist !== layoutSyncedNetlist
+    (project.schematicDirty || Boolean(project.backendNetlist.trim())) &&
+    (project.schematicDirty || project.backendNetlist !== layoutSyncedNetlist)
 
-  const downloadWaveform = () => {
-    if (!simResult || isSimulating) return
+  const openSaveDialog = (next: PendingCircuitSwitch | null = null) => {
+    setPendingSwitch(next)
+    setExportName(fileName)
+    setExportError(false)
+    saveDialog.current?.showModal()
+  }
+
+  const requestCircuitSwitch = (apply: () => void) => {
+    const changes = project.getUnsavedChanges()
+    if (changes.schematic || changes.netlist) {
+      openSaveDialog({ apply, netlistEdited: changes.netlist })
+    } else {
+      apply()
+    }
+  }
+
+  const closeSaveDialog = () => {
+    setPendingSwitch(null)
+    saveDialog.current?.close()
+  }
+
+  const completeSaveDialog = () => {
+    closeSaveDialog()
+    pendingSwitch?.apply()
+  }
+
+  const saveSchematic = () => {
     try {
-      downloadWaveformCsv(simResult)
+      const name = schematicFilename(exportName)
+      downloadSchematic(project.schematic, name)
+      project.noteSchematicSaved(name)
+    } catch {
+      setExportError(true)
+      return
+    }
+    completeSaveDialog()
+  }
+
+  const clearCircuitOutput = () => {
+    setSimulation(null)
+    setGdsRevision(0)
+    setLayoutSyncedNetlist(null)
+  }
+
+  const saveNetlist = () => {
+    const { backendNetlist, schematic } = project
+    const text = netlistWithSpiceAppendix(backendNetlist, schematic.spiceAppendix)
+    try {
+      downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), title + '.cir')
+      project.noteNetlistSaved()
+    } catch {
+      appendLog(`ERROR: ${messages.design.netlistExportFailed}`)
+    }
+  }
+
+  const openNetlist = (text: string, name: string) => {
+    const { hasSchematic, unsupported } = project.openNetlist(text, name)
+    clearCircuitOutput()
+    appendLog(messages.design.logNetlistLoaded(name))
+    if (!hasSchematic) appendLog(messages.design.netlistNoSchematic)
+    else if (unsupported > 0) appendLog(messages.design.netlistPartialSchematic(unsupported))
+  }
+
+  const startNewCircuit = () => {
+    if (!canSwitchCircuit) return
+    requestCircuitSwitch(() => {
+      project.newCircuit()
+      clearCircuitOutput()
+    })
+  }
+
+  const openSamplePicker = () => {
+    if (canSwitchCircuit) requestCircuitSwitch(() => sampleDialog.current?.showModal())
+  }
+
+  const openSample = (id: SampleId) => {
+    if (!canSwitchCircuit) return
+    const label = sampleLabel(id)
+    sampleDialog.current?.close()
+    project.loadSample(id, label)
+    clearCircuitOutput()
+    appendLog(messages.app.logSampleLoaded(label))
+  }
+
+  const toggleWaveformTrace = (sourceIndex: number) => {
+    setSimulation((previous) => {
+      if (!previous) return previous
+      const next = new Set(previous.visibleSeries)
+      if (next.has(sourceIndex)) next.delete(sourceIndex)
+      else next.add(sourceIndex)
+      return { ...previous, visibleSeries: next }
+    })
+  }
+
+  const resetWaveformView = () => {
+    setSimulation((previous) => previous && { ...previous, visibleSeries: initialVisibleSeries(previous.plot) })
+    setAcDisplay(DEFAULT_AC_DISPLAY)
+    setWaveformViewKey((key) => key + 1)
+  }
+
+  const canDownloadWaveform = visibleSeries.size > 0 && !isSimulating
+  const downloadWaveform = () => {
+    if (!simulation || !canDownloadWaveform) return
+    try {
+      downloadWaveformCsv(simulation.data, new Set([simulation.plot.axisIndex, ...visibleSeries]))
     } catch {
       appendLog(`ERROR: ${messages.waveform.downloadFailed}`)
     }
@@ -232,63 +393,122 @@ export default function App() {
             </h1>
           </div>
           <span aria-hidden className="h-6 w-px shrink-0 bg-on-navy/15" />
-          <label className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 text-xs text-on-navy/70">
-              {project.sampleId === null ? messages.app.circuit : messages.app.sampleCircuit}
-            </span>
-            <span className="relative min-w-0 max-w-[28rem]">
-              <select
-                value={project.sampleId ?? 'imported'}
-                disabled={isBusy}
-                onChange={(e) => {
-                  if (!SAMPLE_IDS.includes(e.target.value as SampleId)) return
-                  const id = e.target.value as SampleId
-                  if (id === project.sampleId) return
-                  project.loadSample(id)
-                  setLayoutSyncedNetlist(null)
-                  setSimResult(null)
-                  appendLog(messages.app.logSampleLoaded(sampleLabel(id)))
-                }}
-                className="h-8 max-w-full appearance-none truncate rounded-md border border-on-navy/15 bg-on-navy/5 pl-2.5 pr-8 text-[13px] text-on-navy outline-none transition-colors hover:bg-on-navy/10 focus-visible:border-ax-blue disabled:opacity-40 [&>option]:bg-surface [&>option]:text-foreground"
-              >
-                {project.sampleId === null && (
-                  <option value="imported" disabled>
-                    {project.schematicFileName?.replace(/\.json$/i, '') || project.schematicFileName}
-                  </option>
-                )}
-                {SAMPLE_IDS.map((id) => (
-                  <option key={id} value={id}>
-                    {sampleLabel(id)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                aria-hidden
-                className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-on-navy/60"
-              />
-            </span>
-          </label>
+          <span title={title} className="min-w-0 truncate text-[13px] text-on-navy">
+            {title}
+          </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
+          <div className="flex items-center gap-2 border-r border-on-navy/15 pr-3">
+            <button
+              type="button"
+              disabled={!canSwitchCircuit}
+              onClick={openSamplePicker}
+              className={FILE_ACTION_CLASS}
+            >
+              <FolderOpen aria-hidden className="h-3.5 w-3.5" />
+              {messages.app.openSampleCircuit}
+            </button>
+            <button
+              type="button"
+              disabled={!canSwitchCircuit}
+              onClick={startNewCircuit}
+              className={FILE_ACTION_CLASS}
+            >
+              <Plus aria-hidden className="h-3.5 w-3.5" />
+              {messages.app.newCircuit}
+            </button>
+          </div>
           <LanguageToggle />
           <button
             type="button"
-            disabled={!canRun}
-            onClick={runSimulation}
-            className="flex h-9 items-center gap-2 rounded-md bg-ax-blue px-4 text-[13px] font-semibold text-on-navy transition-colors hover:bg-ax-blue-light active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={!isSimulating && !canRun}
+            onClick={isSimulating ? stopSimulation : runSimulation}
+            className={`flex h-9 min-w-48 items-center justify-center gap-2 rounded-md px-4 text-[13px] font-semibold text-on-navy transition-colors active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 ${isSimulating ? 'bg-danger hover:bg-danger/90' : 'bg-ax-blue hover:bg-ax-blue-light'}`}
           >
             {isSimulating ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Square aria-hidden className="h-4 w-4 fill-current" />
             ) : (
-              <Play className="h-3.5 w-3.5 fill-current" />
+              <Play aria-hidden className="h-3.5 w-3.5 fill-current" />
             )}
             {isSimulating
-              ? messages.app.running
+              ? messages.app.stopSimulation
               : messages.app.runSimulation}
           </button>
         </div>
       </header>
+
+      <dialog
+        ref={sampleDialog}
+        aria-label={messages.app.openSampleCircuit}
+        className="m-auto w-[min(440px,calc(100%-2rem))] rounded-lg border border-hairline bg-surface p-5 text-foreground shadow-xl backdrop:bg-black/40"
+      >
+        <h2 className="mb-4 text-sm font-semibold">{messages.app.openSampleCircuit}</h2>
+        <ul className="divide-y divide-hairline rounded-md border border-hairline">
+          {SAMPLE_IDS.map((id) => (
+            <li key={id}>
+              <button
+                type="button"
+                onClick={() => openSample(id)}
+                className="w-full px-3 py-2.5 text-left text-sm transition-colors hover:bg-surface-inset"
+              >
+                {sampleLabel(id)}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <form method="dialog" className="mt-4 flex justify-end">
+          <button className="rounded-md border border-hairline px-3 py-1.5 text-xs text-muted">
+            {messages.design.cancel}
+          </button>
+        </form>
+      </dialog>
+
+      <dialog
+        ref={saveDialog}
+        aria-label={pendingSwitch ? messages.design.unsavedCircuit : messages.design.saveSchematic}
+        onCancel={() => setPendingSwitch(null)}
+        className="m-auto w-[min(440px,calc(100%-2rem))] rounded-lg border border-hairline bg-surface p-5 text-foreground shadow-xl backdrop:bg-black/40"
+      >
+        {pendingSwitch && (
+          <h2 className="mb-4 text-sm font-semibold">{messages.design.unsavedCircuit}</h2>
+        )}
+        <form onSubmit={(event) => { event.preventDefault(); saveSchematic() }}>
+          <label className="block text-xs">
+            {messages.design.fileName}
+            <input
+              autoFocus
+              required
+              value={exportName}
+              onChange={(event) => setExportName(event.target.value)}
+              className="mt-1.5 h-9 w-full rounded-md border border-hairline bg-surface px-2.5 text-sm outline-none focus:border-accent"
+            />
+          </label>
+          {pendingSwitch?.netlistEdited && (
+            <p className="mt-3 text-xs leading-relaxed text-muted">{messages.design.netlistExcludedFromSave}</p>
+          )}
+          {exportError && (
+            <p role="alert" className="mt-3 text-xs text-danger">{messages.design.schematicExportFailed}</p>
+          )}
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <button type="button" className={DIALOG_BUTTON_CLASS} onClick={closeSaveDialog}>
+              {messages.design.cancel}
+            </button>
+            {pendingSwitch && (
+              <button type="button" className={DIALOG_BUTTON_CLASS} onClick={completeSaveDialog}>
+                {messages.design.discardChanges}
+              </button>
+            )}
+            <button
+              type="submit"
+              className="rounded-md bg-ax-blue px-3 py-1.5 text-xs font-semibold text-on-navy transition-colors hover:bg-ax-blue-light disabled:opacity-45"
+              disabled={!exportName.trim()}
+            >
+              {messages.design.confirmSave}
+            </button>
+          </div>
+        </form>
+      </dialog>
 
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
@@ -297,29 +517,35 @@ export default function App() {
             style={{ width: `${splitRatio}%` }}
           >
             <DesignPane
+              key={project.projectRevision}
               activeTab={project.designTab}
               onTabChange={project.setDesignTab}
               schematic={project.schematic}
               schematicRevision={project.importRevision}
               onSchematicChange={project.onSchematicChange}
+              onCircuitOpen={requestCircuitSwitch}
               onSchematicImport={project.importSchematic}
-              schematicFileName={project.schematicFileName}
-              onSchematicFileSaved={project.setSchematicFileName}
+              onSchematicSave={() => openSaveDialog()}
               onSchematicUndo={project.undoSchematic}
               onSchematicRedo={project.redoSchematic}
               netlist={project.netlist}
+              backendNetlist={project.backendNetlist}
+              onNetlistEditStart={project.beginNetlistEdit}
               onNetlistChange={project.onNetlistChange}
+              onNetlistImport={openNetlist}
+              onNetlistSave={saveNetlist}
               schematicDirty={project.schematicDirty}
               layoutUnsynced={layoutUnsynced}
+              layoutAvailable={layoutSyncedNetlist !== null}
               gdsRevision={gdsRevision}
-              onLayoutSynced={(revision, syncedNetlist) => {
+              onLayoutSynced={(revision, syncedNetlist, fromSchematic) => {
                 setGdsRevision(revision)
                 setLayoutSyncedNetlist(syncedNetlist)
+                if (fromSchematic) appendLog(messages.app.logSchematicSynced)
               }}
-              onSaveFromSchematic={(nl) => {
-                project.saveFromSchematic(nl)
-                appendLog(messages.app.logSchematicSynced)
-              }}
+              onLayoutSyncFailed={(message) => appendLog(`ERROR: ${message}`)}
+              onPendingChange={setIsDesignBusy}
+              onSaveFromSchematic={project.saveFromSchematic}
               readOnly={isBusy}
             />
           </section>
@@ -336,7 +562,7 @@ export default function App() {
           />
 
           <section className="flex min-w-0 flex-1 flex-col bg-surface">
-            <PaneHeader title={messages.app.waveform}>
+            <PaneHeader title={messages.app.waveform} wrapActions>
               {waveform && (
                 <span className="tabular-nums">
                   {messages.app.waveformPts(
@@ -345,18 +571,37 @@ export default function App() {
                   )}
                 </span>
               )}
-              <button
-                type="button"
-                onClick={downloadWaveform}
-                disabled={!simResult || isSimulating}
-                className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-accent/45 bg-surface px-2.5 text-[12px] font-semibold text-accent-ink transition-colors hover:border-accent hover:bg-accent/[0.06] disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Download className="h-3.5 w-3.5" />
-                {messages.waveform.downloadCsv}
-              </button>
+              {waveform?.ac && <AcDisplayControls options={acDisplay} canUseLogFrequency={waveform.ac.canUseLogFrequency} onChange={setAcDisplay} />}
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={resetWaveformView}
+                  disabled={!waveform || isSimulating}
+                  className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border px-2 text-xs font-medium text-muted transition-colors hover:border-border-strong hover:bg-surface-inset disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <RotateCcw aria-hidden className="h-3.5 w-3.5" />
+                  {messages.waveform.resetView}
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadWaveform}
+                  disabled={!canDownloadWaveform}
+                  className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-accent/45 bg-surface px-2.5 text-[12px] font-semibold text-accent-ink transition-colors hover:border-accent hover:bg-accent/[0.06] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Download aria-hidden className="h-3.5 w-3.5" />
+                  {messages.waveform.downloadCsv}
+                </button>
+              </div>
             </PaneHeader>
             <div className="min-h-0 flex-1">
-              <WaveformViewer waveform={waveform} simulating={isSimulating} />
+              <WaveformViewer
+                key={waveformViewKey}
+                waveform={waveform}
+                visibleSeries={visibleSeries}
+                onToggleTrace={toggleWaveformTrace}
+                acDisplay={acDisplay}
+                simulating={isSimulating}
+              />
             </div>
           </section>
         </div>

@@ -200,7 +200,7 @@ export const COMPONENT_LIBRARY: LibraryItem[] = [
     shortLabel: 'MCAP',
     category: 'digital',
     defaultValue: SPICE_SUBCKT_NAMES.moscap,
-    description: 'Gate-connected NMOS + 100f (MOSCAP)',
+    description: 'NMOS with tied drain and source (GA capacitance model)',
     spicePrefix: 'U',
     spiceSubckt: SPICE_SUBCKT_NAMES.moscap,
     spiceTemplate: 'X{ref} {plus} {minus} {vss} MOSCAP',
@@ -269,6 +269,16 @@ export const COMPONENT_LIBRARY: LibraryItem[] = [
     description: 'Chip I/O output pad (ga_out[0–12])',
     spicePrefix: 'IOO',
     pins: [{ id: 'pin', label: 'SIG' }],
+  },
+  {
+    kind: 'current_probe',
+    label: 'Current probe',
+    shortLabel: 'IP',
+    category: 'other',
+    defaultValue: '',
+    description: 'Measure the current flowing in the direction of the arrow',
+    spicePrefix: 'IP',
+    pins: VSOURCE_PINS,
   },
 ]
 

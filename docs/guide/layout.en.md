@@ -20,7 +20,7 @@ A sync takes from a few seconds to a few tens of seconds, depending on the size 
 
 ## How placement and routing work
 
-1. **Extract the gates**: the `INV`, `NAND2`, `NOR2` and `Z__GABASECELL` lines are taken from the netlist
+1. **Extract the gates**: the netlist lines for parts that use base cells are selected
    ([lines placed on the gate array](netlist.md)).
 2. **Place**: each gate gets one base cell.
     - A row has 35 sites. A larger circuit is split evenly over as many rows as it needs, in consecutive rows.

@@ -1,9 +1,13 @@
 # Netlist
 
-In the **Netlist** tab you edit the circuit directly as a SPICE netlist, in Monaco Editor (the editor of VS Code).
+The **Netlist** tab has **View** and **Edit** modes. The schematic’s **SPICE additions** go in the `*** SPICE appendix` section before the analysis. This section appears even when empty. In View mode, you can copy the full netlist. Switch to Edit to change any line.
 
-The netlist goes to ngspice unchanged, so anything ngspice accepts works. This page covers the rules specific to
-Agile-X Studio.
+When you open or edit a netlist, the schematic places labels for nets declared with `* GA_LABEL`. A trailing `off` hides the waveform initially. Undeclared nets retain their SPICE names and are connected by wires.
+
+**Save netlist** downloads a `.cir` file with your edits included. **Open netlist** reads a text file with any extension. Supported elements appear in the schematic, and the console reports how many element lines were omitted. The simulation uses the full imported netlist.
+
+To simulate an element that has no schematic symbol, put its SPICE line in **SPICE additions**. These lines carry
+over when Studio regenerates the netlist from the schematic.
 
 ## Layout of a netlist
 
@@ -28,12 +32,20 @@ XU2 n2 n3 VDD 0 INV
 * power supplies                          <- sources for VDD symbols
 VVDD VDD 0 dc 1.8
 
-.tran 10p 500n                            <- the analysis
+* GA_LABEL n1 n1                          <- net label
+
+*** SPICE appendix
+
+*** End of SPICE appendix
+
+*** Analysis
+.tran 10p 500n
+*** End of analysis
 .end
 ```
 
-As SPICE requires, **the first line is the title** and is not read as part of the circuit. The schematic's
-**Circuit title** is read from this line.
+As SPICE requires, **the first line is the title** and is not read as part of the circuit. When the schematic generates a
+netlist, the **file name** without its extension becomes this title.
 
 ## The preamble { #preamble }
 
@@ -47,24 +59,35 @@ when you write one by hand, copy them from a sample or from
 | `NAND2` | `A B OUT VDD VSS` | one base cell |
 | `NOR2` | `A B OUT VDD VSS` | one base cell |
 | `Z__GABASECELL` | `G1 G2 N1 N2 N3 P1 P2 P3 VDD VSS` | one base cell (pins connected directly) |
-| `NMOS` | `D G S VSS` | not placed (simulation only) |
-| `PMOS` | `D G S VDD` | not placed (simulation only) |
-| `MOSCAP` | `PLUS MINUS VSS` | not placed (simulation only) |
+| `NMOS` | `D G S VSS` | one base cell |
+| `PMOS` | `D G S VDD` | one base cell |
+| `MOSCAP` | `PLUS MINUS VSS` | one base cell (`G1` at `PLUS`, `N1` and `N2` at `MINUS`) |
 
-`INV`, `NAND2` and `NOR2` are all `Z__GABASECELL` with its pins wired differently. The transistors use the LEVEL=1
-models `NMOSMOD1` and `PMOSMOD1` (L = 0.18 µm, NMOS W = 64 µm, PMOS W = 87.68 µm), and the base cell's internal nodes
-carry 100 fF capacitors.
+`INV`, `NAND2`, `NOR2`, `NMOS`, `PMOS` and `MOSCAP` each use one `Z__GABASECELL` with different pin connections. The transistors use the LEVEL=1
+models `NMOSMOD1` and `PMOSMOD1` (L = 0.18 µm, NMOS W = 64 µm, PMOS W = 87.68 µm).
+
+The base cell approximates capacitance with fixed 50 fF capacitors from `G1` to each of `N1`, `N2`, `P1` and `P2`,
+and from `G2` to each of `N2`, `N3`, `P2` and `P3`. Each `N` and `P` terminal has 100 fF to ground (`0`).
+`MOSCAP` connects `G1` to `PLUS` and ties `N1` and `N2` to `MINUS`.
+
+In both simulation and layout, the unused `G2` connects directly to `VSS` for `NMOS` and `MOSCAP` and to `VDD` for `PMOS`.
 
 ## Lines placed on the gate array
 
 A layout sync places only the lines that:
 
 - are at the top level (outside `.SUBCKT` … `.ENDS`) and start with `X`;
-- end with `INV`, `NAND2`, `NOR2` or `Z__GABASECELL`;
+- end with a subcircuit name from the table above;
 - have as many nets as the subcircuit has pins.
 
-Every other line (sources, R, C, L, `NMOS`, …) is ignored by the layout and used only in simulation. `VDD` and `0`
-are the supply nets and connect to the base's VDD / VSS rails.
+Sources, R, C and L are used in simulation. The base cell's bulk connections are fixed to the supply rails in the
+layout. The METAL5 router connects nets named `VDD`, `VSS` or `0` to those rails.
+
+The NMOS and MOSCAP bulk terminals and the `VSS` terminal of `Z__GABASECELL` connect to ground (`0` or `VSS`). The PMOS bulk terminal
+and the `VDD` terminal of `Z__GABASECELL` connect to `VDD`. Netlist generation automatically connects open terminals to the appropriate
+rail (`0` for ground). Connecting a terminal to another net causes a layout sync error.
+
+Layout sync matches ASCII letters in net names case-insensitively, including net names in `GA_IO` bindings.
 
 ## I/O pads { #ga-io }
 
@@ -77,7 +100,7 @@ To connect a net to a chip I/O pad, add a comment line of this form:
 
 - There are 13 `IN` and 13 `OUT` pads, numbered `0`–`12`. Their positions are in
   [Gate array](../reference/gate-array.md#io-pads).
-- To SPICE it is a comment, so it does not affect the simulation.
+- ngspice treats these lines as comments.
 - In the schematic, the **Input** / **Output** symbols write these lines.
 
 Example: bring `a0` in through input pad 0 and `cout` out through output pad 4:
@@ -89,13 +112,13 @@ Example: bring `a0` in through input pad 0 and `cout` out through output pad 4:
 
 ## Analysis commands
 
-The schematic offers `.tran`, `.ac` and `.op`. In the Netlist tab you can use anything else ngspice supports.
+The schematic offers `.tran`, `.ac` and `.op` presets. Choose **Direct input** to enter analysis commands such as `.dc` across multiple lines. When you open a netlist, the editor selects a matching preset if it can represent the whole analysis. Otherwise, it puts the commands in **Direct input**.
 
 | You write | Waveforms | Console |
 |---|---|---|
 | `.tran 10p 50n` | over time | |
-| `.ac dec 10 1 1meg` | magnitude over frequency | |
-| `.op` | none (a single point) | |
+| `.ac dec 10 1 1meg` | magnitude and phase over frequency | |
+| `.op` | operating-point voltages and measured currents shown as values | |
 | `.tran` + `.meas` | over time | the measured values (e.g. `vmax = 9.93e-01 at= 5.00e-03`) |
 | `.control` … `.endc` | whatever the block writes with `write <name>.raw` | ngspice's output |
 
