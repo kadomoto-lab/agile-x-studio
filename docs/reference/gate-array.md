@@ -20,6 +20,11 @@ Agile-X Studio が配置・配線の対象にしている、[Agile-X](https://ww
 
 ベースセル 1 個に PMOS 2 個と NMOS 2 個が入っています。トランジスタの端子は、METAL5 の 8 本のピンに出ています。
 
+<figure markdown>
+![ベースセルの回路図。G1 と G2 の ESD 保護および PMOS・NMOS の接続を示す。](../images/ga-base-cell-circuit.png){ width="560" }
+<figcaption>G1・G2 の ESD 保護とベースセルの端子接続</figcaption>
+</figure>
+
 ```spice
 .SUBCKT Z__GABASECELL G1 G2 N1 N2 N3 P1 P2 P3 VDD VSS
 MP1 P3 G2 P2 VDD PMOSMOD1 L=0.18u W=87.68u

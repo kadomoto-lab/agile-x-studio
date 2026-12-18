@@ -24,6 +24,11 @@ into `public/fab/gate-array.json` (`npm run export:fab`, run automatically befor
 
 A base cell holds two PMOS and two NMOS transistors, whose terminals come out as eight METAL5 pins.
 
+<figure markdown>
+![Base-cell schematic showing ESD protection for G1 and G2 and the PMOS and NMOS connections.](../images/ga-base-cell-circuit.png){ width="560" }
+<figcaption>ESD protection for G1 and G2 and base-cell pin connections</figcaption>
+</figure>
+
 ```spice
 .SUBCKT Z__GABASECELL G1 G2 N1 N2 N3 P1 P2 P3 VDD VSS
 MP1 P3 G2 P2 VDD PMOSMOD1 L=0.18u W=87.68u
