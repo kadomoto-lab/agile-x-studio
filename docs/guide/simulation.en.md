@@ -20,6 +20,7 @@ Click **Stop simulation** to cancel a running simulation. Layout sync is availab
 ![Waveforms of the adder's inputs and outputs](../images/en/waveform-adder.png)
 
 - Each signal has its own plot. All plots share the horizontal axis.
+- Hover over a plot to show a vertical guide across all plots and the nearest data point's horizontal-axis and signal values at the top right of each plot.
 - The signal list includes recorded voltages and currents measured with **Current probe**. Each new result shows measured currents and voltages whose labels have **Show waveform by default** enabled. The buttons toggle individual signals.
 - Use **Show hidden waveforms** to list signals that are switched off. Drag the buttons for visible signals, or focus one and press Shift+Left/Right, to reorder the plots.
 - Drag horizontally over a plot to zoom into that range; double-click to zoom back out.

@@ -46,6 +46,7 @@ test('a descending DC sweep plots each sample at its ascending X position and ke
   const signals = { labels: new Map(), probes: new Map([['vprobe', 'IP1']]) }
   const plot = resultToWaveform(data, signals)
   assert.deepEqual(plot.x, [0, 0.9, 1.8])
+  assert.equal(plot.xUnit, 'V')
   assert.deepEqual(plot.traces.map((trace) => trace.values), [[0, 0.45, 0.9], [0.7, 0.5, -0.2]])
   assert.equal(resultToCsv(data), 'v-sweep (V),v(out) (V),i(vprobe) (A)\r\n1.8,0.9,-0.2\r\n0.9,0.45,0.5\r\n0,0,0.7\r\n')
 })

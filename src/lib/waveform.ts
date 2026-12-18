@@ -70,11 +70,11 @@ function siPrefix(maxAbs: number): [number, string] {
   return [exp, SI_PREFIXES.find(([e]) => e === exp)?.[1] ?? '']
 }
 
-/** 1 つの値を有効数字 3 桁で SI 接頭辞つきにする（例: 4.7e-6 → "4.7 µF"） */
-export function formatSiValue(v: number, unit: string): string {
+/** 1 つの値を SI 接頭辞と指定の有効数字（既定は 3 桁）で表す（例: 4.7e-6 → "4.7 µF"）。 */
+export function formatSiValue(v: number, unit: string, precision = 3): string {
   if (v === 0) return unit ? `0 ${unit}` : '0'
   const [exp, prefix] = siPrefix(Math.abs(v))
-  return `${Number((v / 10 ** exp).toPrecision(3))} ${prefix}${unit}`
+  return `${Number((v / 10 ** exp).toPrecision(precision))} ${prefix}${unit}`
 }
 
 export function formatLogFrequencyTicks(ticks: (number | null)[]): string[] {
@@ -118,10 +118,12 @@ function findAxisIndex(result: ResultType): number {
   return result.numPoints === 1 ? -1 : 0
 }
 
-function axisUnit(axisName: string): string {
+function axisUnit(axisName: string, type?: string): string {
   const lower = axisName.toLowerCase()
   if (lower === 'time') return 's'
   if (lower === 'frequency') return 'Hz'
+  if (type?.toLowerCase() === 'voltage') return 'V'
+  if (type?.toLowerCase() === 'current') return 'A'
   return ''
 }
 
@@ -148,7 +150,7 @@ export function waveformLabels(
 
 export function resultToWaveform(result: ResultType, signals: NetlistSignals): WaveformData {
   const axisIdx = findAxisIndex(result)
-  const xUnit = axisUnit(result.variableNames[axisIdx] ?? '')
+  const xUnit = axisUnit(result.variableNames[axisIdx] ?? '', result.data[axisIdx]?.type)
   const isAc = result.dataType === 'complex' && xUnit === 'Hz'
   const valuesOf = (i: number) => result.dataType === 'complex'
     ? result.data[i].values.map((v) => Math.hypot(v.real, v.img))

@@ -25,6 +25,13 @@ type WaveformViewerProps = {
 
 type XRange = { min: number; max: number }
 
+function formatCursorValue(value: number | null | undefined, unit: string, useSi: boolean): string {
+  if (value === null && !useSi && unit !== '°') return `−∞ ${unit}`
+  if (value == null || !Number.isFinite(value)) return '—'
+  if (useSi && unit) return formatSiValue(value, unit, 6)
+  return `${Number(value.toPrecision(6))}${unit ? ` ${unit}` : ''}`
+}
+
 function SimulatingOverlay({ compact }: { compact?: boolean }) {
   return (
     <div
@@ -56,6 +63,7 @@ function TracePane({
   yUnit,
   useSi,
   label,
+  heading,
   xLabel,
   xUnit,
   xRange,
@@ -68,6 +76,7 @@ function TracePane({
   yUnit: string
   useSi: boolean
   label: string
+  heading: ReactNode
   xLabel: string
   xUnit: string
   xRange: XRange
@@ -75,12 +84,14 @@ function TracePane({
   onXRangeChange: (range: XRange) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const readoutRef = useRef<HTMLSpanElement>(null)
   const plotRef = useRef<uPlot | null>(null)
   const readXRange = useEffectEvent(() => xRange)
 
   useEffect(() => {
     const container = containerRef.current
-    if (!container) return
+    const readout = readoutRef.current
+    if (!container || !readout) return
 
     const width = container.clientWidth || 400
     const height = container.clientHeight || 120
@@ -112,6 +123,7 @@ function TracePane({
         ],
         legend: { show: false },
         cursor: {
+          y: false,
           drag: { x: true, y: false },
           sync: {
             key: WAVE_SYNC_KEY,
@@ -121,6 +133,12 @@ function TracePane({
           },
         },
         hooks: {
+          setCursor: [(u) => {
+            // 同期されたカーソルのサンプル点を読み、各グラフの見出しだけを更新する。
+            const index = u.cursor.idx
+            readout.textContent = index == null ? '' :
+              `${formatCursorValue(x[index], xUnit, true)} · ${formatCursorValue(values[index], yUnit, useSi)}`
+          }],
           setScale: [(u, key) => {
             if (key !== 'x' || plotRef.current !== u) return
             const { min, max } = u.scales.x
@@ -145,6 +163,7 @@ function TracePane({
     return () => {
       observer.disconnect()
       plot.destroy()
+      readout.textContent = ''
       plotRef.current = null
     }
   }, [x, trace, values, xLabel, xUnit, yUnit, useSi, logFrequency, onXRangeChange])
@@ -156,15 +175,21 @@ function TracePane({
     }
   }, [xRange])
 
-  if (x.length === 1) {
-    const value = values[0]
-    const display = value == null ? (yUnit === '°' ? '—' : `−∞ ${yUnit}`)
-      : useSi ? formatSiValue(value, yUnit)
+  const value = values[0]
+  const display = value == null ? (yUnit === '°' ? '—' : `−∞ ${yUnit}`)
+    : useSi ? formatSiValue(value, yUnit)
       : `${formatSiTicks([value], '')[0]} ${yUnit}`
-    return <div className="px-1 py-2 font-mono text-sm" aria-label={label}>{display}</div>
-  }
-
-  return <div ref={containerRef} className="min-h-0 flex-1" role="img" aria-label={label} />
+  return (
+    <>
+      <div className="flex shrink-0 items-center justify-between gap-2 px-1 font-mono text-[11px]">
+        {heading}
+        <span ref={readoutRef} className="shrink-0 whitespace-nowrap text-foreground" />
+      </div>
+      {x.length === 1
+        ? <div className="px-1 py-2 font-mono text-sm" aria-label={label}>{display}</div>
+        : <div ref={containerRef} className="min-h-0 flex-1" role="img" aria-label={label} />}
+    </>
+  )
 }
 
 function WaveformPanel({ children, label, height, maxHeight, onHeightChange }: {
@@ -468,20 +493,20 @@ export function WaveformViewer({ waveform, visibleSeries, onToggleTrace, acDispl
             <div key={trace.sourceIndex} className="flex shrink-0 flex-col">
               <WaveformPanel label={valueLabel} height={panelHeights.get(valueKey) ?? defaultHeight} maxHeight={maxHeight}
                 onHeightChange={resizable ? (height) => setPanelHeight(valueKey, height) : undefined}>
-                <div className="flex shrink-0 items-center gap-1.5 px-1 font-mono text-[11px] font-medium text-foreground">
-                  <span aria-hidden className="h-0.5 w-3 rounded-full" style={{ backgroundColor: trace.color }} />
-                  {trace.name}
-                  {trace.ac && <span className="text-muted">{yUnit}</span>}
-                </div>
                 <TracePane {...axis} trace={trace} values={decibels ?? trace.values} yUnit={yUnit}
-                  useSi={!decibels} label={valueLabel} />
+                  useSi={!decibels} label={valueLabel} heading={
+                    <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                      <span aria-hidden className="h-0.5 w-3 shrink-0 rounded-full" style={{ backgroundColor: trace.color }} />
+                      <span className="truncate">{trace.name}</span>
+                      {trace.ac && <span className="shrink-0 text-muted">{yUnit}</span>}
+                    </span>
+                  } />
               </WaveformPanel>
               {phase && (
                 <WaveformPanel label={phaseLabel} height={panelHeights.get(phaseKey) ?? defaultHeight} maxHeight={maxHeight}
                   onHeightChange={resizable ? (height) => setPanelHeight(phaseKey, height) : undefined}>
-                  <div className="shrink-0 px-1 font-mono text-[11px] text-muted">{messages.waveform.phase} (°)</div>
                   <TracePane {...axis} trace={trace} values={phase} yUnit="°" useSi={false}
-                    label={phaseLabel} />
+                    label={phaseLabel} heading={<span className="text-muted">{messages.waveform.phase} (°)</span>} />
                 </WaveformPanel>
               )}
             </div>
